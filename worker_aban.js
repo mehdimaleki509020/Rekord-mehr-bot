@@ -1,3 +1,4 @@
+import { managerReport } from "./coach_manager.js";
 import { opsUpload, opsAdminCommand, opsHttp } from "./coach_ops.js";
 import { knowledgeHttp } from "./coach_knowledge_http.js";
 import { kbChat } from "./coach_knowledge.js";
@@ -478,6 +479,10 @@ async function hook(request, env) {
       env, user, message, text.replace(/^ت[اأ]یید مربی\s+/u, "")
     ));
     return new Response("OK");
+  }
+  if (env.COACH_PILOT_PREVIEW === "yes" && isAdmin && message.chat?.type === "private") {
+    const report = await managerReport(env,message,admin);
+    if(report!==null){await send(env,chat,report);return new Response("OK");}
   }
   if (text === "مربی من" || text === "پاکسازی مربی" ||
       /^مربی(?:\s+|[،,:]\s*)/u.test(text) ||
