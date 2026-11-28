@@ -119,7 +119,19 @@ export function sellerMessage(person) {
   ].join("\n");
 }
 
-export function branchMessage(branch, people) {
+export function branchBenchmarks(branch, branches, people) {
+  const cohort=branches.filter(b=>b.report_id===branch.report_id&&Number(b.days_elapsed)===Number(branch.days_elapsed)&&Number(b.days_elapsed)>0&&Number.isFinite(Number(b.azar_m)));
+  const lines=[];
+  if(cohort.length>=5&&cohort.some(b=>b.store_key===branch.store_key)){
+    const values=cohort.map(b=>Number(b.azar_m)), own=Number(branch.azar_m), max=Math.max(...values);
+    lines.push("جایگاه فروش شعبه (بازه یکسان؛ "+cohort.length+" شعبه دارای گزارش):");
+    lines.push("رتبه: "+(1+values.filter(v=>v>own).length)+" از "+values.length+" | میانگین: "+money(values.reduce((a,b)=>a+b,0)/values.length)+" | ماکسیمم: "+money(max)+" | فاصله تا اول: "+money(max-own));
+  }else lines.push("مقایسه شبکه: داده هم‌دوره کافی نیست.");
+  if(people.length)lines.push("میانگین فروش فروشندگان دارای رکورد شعبه: "+money(people.reduce((a,p)=>a+Number(p.azar_m),0)/people.length));
+  if(Number(branch.days_elapsed)===30&&Number(branch.aban_m)>0)lines.push("رشد فروش نسبت به آبان کامل: "+((Number(branch.azar_m)/Number(branch.aban_m)-1)*100).toLocaleString("fa-IR",{maximumFractionDigits:1})+"٪");
+  return lines;
+}
+export function branchMessage(branch, people, branches=[]) {
   const date = branch.days_elapsed ? " تا " + Number(branch.days_elapsed).toLocaleString("fa-IR") + " آذر" : " تا آخرین گزارش";
   const rewards = people.map((p) => sellerBonus(p.aban_m, p.azar_m));
   const prize = supervisorBonus(branch.aban_m, branch.azar_m, rewards);
@@ -128,6 +140,8 @@ export function branchMessage(branch, people) {
     "🎯 فروش آبان شعبه: " + money(branch.aban_m),
     "📊 فروش" + date + ": " + money(branch.azar_m),
     "💰 جایزه سوپروایزر: " + money(prize),
+    "",
+    ...branchBenchmarks(branch,branches,people),
     "",
     "👥 فروشندگان (مبنای پاداش | فروش آذر | جایزه):",
   ];
@@ -241,7 +255,8 @@ async function branchStatus(env, store) {
   const branch = await env.DB.prepare("SELECT * FROM azar_stores WHERE store_key=?").bind(storeKey).first();
   if (!branch) return "⏳ اطلاعات فروشگاه «" + store + "» در گزارش آذر یافت نشد.";
   const people = (await env.DB.prepare("SELECT * FROM azar_people WHERE store_key=?").bind(storeKey).all()).results || [];
-  return branchMessage(branch, people);
+  const branches=(await env.DB.prepare("SELECT * FROM azar_stores WHERE report_id=?").bind(branch.report_id).all()).results||[];
+  return branchMessage(branch, people, branches);
 }
 
 async function networkStatus(env) {
@@ -316,10 +331,57 @@ async function register(env, userId, input) {
   return sellerMessage(person);
 }
 
+export async function replaceSupervisor(env,message,isAdmin){
+ const raw=String(message.text||"").trim();
+ const propose=/^جایگزینی سرپرست\s+(.+)$/u.exec(raw);
+ const confirm=/^ت[اأ]یید جایگزینی\s+([a-f0-9]{12})$/u.exec(raw);
+ if(!propose&&!confirm)return null;
+ if(!isAdmin||message.chat?.type!=="private"||String(message.chat.id)!==String(message.from?.id))return "این دستور فقط در گفت‌وگوی خصوصی مدیر مجاز است.";
+ const manager=String(message.from.id);
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS supervisor_pending(manager_id TEXT PRIMARY KEY,nonce TEXT NOT NULL,store_key TEXT NOT NULL,seller_key TEXT NOT NULL,target_id TEXT NOT NULL,expires INTEGER NOT NULL)").run();
+ if(propose){
+  const parts=propose[1].split("|").map(v=>v.trim());
+  if(parts.length!==2||!parts[0]||key(parts[1]).length<3)return "فرمت: جایگزینی سرپرست نام فروشگاه | نام فروشنده";
+  const store=await env.DB.prepare("SELECT store,store_key FROM azar_stores WHERE store_key=?").bind(key(parts[0])).first();
+  if(!store)return "نام دقیق فروشگاه یافت نشد.";
+  const all=(await env.DB.prepare("SELECT seller_key,seller_name FROM azar_people WHERE store_key=?").bind(store.store_key).all()).results||[];
+  const wanted=nameKey(parts[1]);let matches=all.filter(p=>nameKey(p.seller_name)===wanted);
+  if(!matches.length)matches=all.filter(p=>nameKey(p.seller_name).includes(wanted));
+  if(matches.length!==1)return matches.length?"چند فروشنده منطبق است؛ نام کامل را وارد کنید: "+matches.map(p=>p.seller_name).join("، "):"فروشنده یافت نشد.";
+  const p=matches[0],links=(await env.DB.prepare("SELECT user_id FROM azar_links WHERE seller_key=? UNION SELECT user_id FROM aban_links WHERE seller_key=? AND NOT EXISTS (SELECT 1 FROM azar_links z WHERE z.user_id=aban_links.user_id)").bind(p.seller_key,p.seller_key).all()).results||[];
+  if(links.length!==1)return "برای این فروشنده حساب ثبت‌شده یکتا یافت نشد؛ هیچ دسترسی تغییر نکرد.";
+  const target=String(links[0].user_id);
+  if(target===manager||await admin(env,{id:target}))return "حساب مدیر را نمی‌توان از این مسیر به سرپرست تبدیل کرد.";
+  const existing=await supervisorOf(env,target);
+  if(existing&&existing.store_key!==store.store_key)return "این حساب سرپرست شعبه دیگری است؛ ابتدا وضعیت آن بررسی شود.";
+  const nonce=crypto.randomUUID().replace(/-/g,"").slice(0,12);
+  await env.DB.prepare("INSERT OR REPLACE INTO supervisor_pending(manager_id,nonce,store_key,seller_key,target_id,expires) VALUES(?,?,?,?,?,?)").bind(manager,nonce,store.store_key,p.seller_key,target,Date.now()+600000).run();
+  const previous=(await env.DB.prepare("SELECT display_name FROM supervisors WHERE store_key=?").bind(store.store_key).all()).results||[];
+  return "فروشگاه: "+store.store+"\nسرپرست جدید: "+p.seller_name+"\nدسترسی سرپرست‌های قبلی این شعبه لغو می‌شود: "+(previous.map(x=>x.display_name).join("، ")||"هیچ‌کس")+"\nبرای تأیید تا ۱۰ دقیقه:\nتایید جایگزینی "+nonce;
+ }
+ const pending=await env.DB.prepare("SELECT * FROM supervisor_pending WHERE manager_id=? AND nonce=? AND expires>=?").bind(manager,confirm[1],Date.now()).first();
+ if(!pending)return "درخواست معتبر نیست یا منقضی شده است. جایگزینی را دوباره آغاز کنید.";
+ const p=await env.DB.prepare("SELECT seller_name,store,store_key FROM azar_people WHERE seller_key=? AND store_key=?").bind(pending.seller_key,pending.store_key).first();
+ const links=(await env.DB.prepare("SELECT user_id FROM azar_links WHERE seller_key=? UNION SELECT user_id FROM aban_links WHERE seller_key=? AND NOT EXISTS (SELECT 1 FROM azar_links z WHERE z.user_id=aban_links.user_id)").bind(pending.seller_key,pending.seller_key).all()).results||[];
+ const existing=await supervisorOf(env,pending.target_id);
+ if(!p||links.length!==1||String(links[0].user_id)!==pending.target_id||pending.target_id===manager||await admin(env,{id:pending.target_id})||(existing&&existing.store_key!==pending.store_key))return "اطلاعات حساب تغییر کرده است؛ جایگزینی را دوباره آغاز کنید.";
+ // Transactional replacement; consume the pending nonce and keep all sales and admin records.
+ const guard="EXISTS(SELECT 1 FROM supervisor_pending WHERE manager_id=? AND nonce=? AND expires>=?)";
+ const now=Date.now(),args=[manager,confirm[1],now];
+ const result=await env.DB.batch([
+  env.DB.prepare("DELETE FROM supervisors WHERE store_key=? AND "+guard).bind(pending.store_key,...args),
+  env.DB.prepare("INSERT INTO supervisors(user_id,store,store_key,display_name) SELECT ?,?,?,? WHERE "+guard).bind(pending.target_id,p.store,p.store_key,p.seller_name,...args),
+  env.DB.prepare("DELETE FROM supervisor_pending WHERE manager_id=? AND nonce=?").bind(manager,confirm[1])
+ ]);
+ if(!result[1]?.meta?.changes)return "جایگزینی انجام نشد؛ درخواست را دوباره آغاز کنید.";
+ return "✅ "+p.seller_name+" به عنوان تنها سرپرست "+p.store+" ثبت شد. دسترسی سرپرست‌های قبلی شعبه لغو شد؛ سوابق فروش و نقش مدیر بدون تغییر ماند.";
+}
+
 async function assignSupervisor(env, user, message, storeName) {
   if (!(await admin(env, user))) return "⛔ مخصوص مدیر طرح است.";
   const target = message.reply_to_message?.from;
-  if (!target?.id) return "روی پیام سوپروایزر Reply کنید و بنویسید: ثبت سرپرست [نام فروشگاه]";
+  if (!target?.id) return "روی پیام مستقیم سوپروایزر Reply کنید یا از دستور جایگزینی سرپرست استفاده کنید.";
+  if(target.is_bot||String(target.id)===String(user.id)||await admin(env,target)||message.reply_to_message?.forward_from||message.reply_to_message?.forward_origin||message.reply_to_message?.forward_date)return "ثبت از پیام فورواردشده یا حساب مدیر مجاز نیست؛ از دستور جایگزینی سرپرست استفاده کنید.";
   const store = await env.DB.prepare("SELECT * FROM azar_stores WHERE store_key=?").bind(key(storeName)).first();
   if (!store) return "فروشگاه پیدا نشد؛ ابتدا گزارش فروش آذر را بارگذاری کنید.";
   const display = [target.first_name, target.last_name].filter(Boolean).join(" ") || target.username || String(target.id);
@@ -370,6 +432,8 @@ async function hook(request, env) {
   const text = String(message.text || "").trim();
   const sup = await supervisorOf(env, user.id);
   const isAdmin = await admin(env, user);
+  const replacement=await replaceSupervisor(env,message,isAdmin);
+  if(replacement!==null){await send(env,chat,replacement);return new Response("OK");}
 
   // Personal sales, registration and management details are private only.
   const privateCommands = text === "/start" || text === "شروع" ||
@@ -383,7 +447,7 @@ async function hook(request, env) {
     return new Response("OK");
   }
   if (text === "/start" || text === "شروع" || text === "وضعیت من") {
-    if (sup) await send(env, chat, await branchStatus(env, sup.store));
+    if (sup && !isAdmin) await send(env, chat, await branchStatus(env, sup.store));
     else if (isAdmin) await send(env, chat, [
       "🏆 رکورد رشد آذر | مدیر طرح",
       "• برای فروش کل و رتبه شعب: شبکه",
@@ -414,7 +478,7 @@ async function hook(request, env) {
     return new Response("OK");
   }
   if (text.startsWith("وضعیت شعبه ")) {
-    if (sup) await send(env, chat, await branchStatus(env, sup.store));
+    if (sup && !isAdmin) await send(env, chat, await branchStatus(env, sup.store));
     else if (isAdmin) await send(env, chat, await branchStatus(env, text.slice("وضعیت شعبه".length).trim()));
     else await send(env, chat, "⛔ این دستور مخصوص سوپروایزر و مدیر است.");
     return new Response("OK");
