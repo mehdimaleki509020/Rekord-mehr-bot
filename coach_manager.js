@@ -3,9 +3,9 @@ const norm=s=>String(s??"").normalize("NFKC").replace(/[يىئ]/g,"ی").replace(
 const fmt=n=>Number(n).toLocaleString("fa-IR",{maximumFractionDigits:2});
 const months=["فروردین","اردیبهشت","خرداد","تیر","مرداد","شهریور","مهر","آبان","آذر","دی","بهمن","اسفند"];
 export function choosePeriod(q,periods){
- const explicit=q.match(/(1[34]\d{2})[-/](0?[1-9]|1[012])(?:\b|$)/);
+ const explicit=q.replace(/[۰-۹٠-٩]/g,c=>"0123456789"["۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩".indexOf(c)%10]).match(/(1[34]\d{2})[-/](0?[1-9]|1[012])(?:\b|$)/);
  if(explicit)return explicit[1]+"-"+explicit[2].padStart(2,"0");
- const found=months.map((m,i)=>({m,i})).filter(x=>norm(q).includes(norm(x.m))&&x.m!=="دی");
+ const found=months.map((m,i)=>({m,i})).filter(x=>x.m==="دی"?/(?:^|\s)دی(?:\s|$)/u.test(q):norm(q).includes(norm(x.m)));
  if(found.length>1)return null;
  if(found.length===1){const suffix="-"+String(found[0].i+1).padStart(2,"0");return periods.find(p=>p.endsWith(suffix))||null;}
  return periods[0]||null;
@@ -22,6 +22,7 @@ export async function managerReport(env,message,isAdmin){
  if(!period||!periods.includes(period))return "دوره مورد نظر در بانک فعال نیست یا چند دوره در سؤال وجود دارد. دوره‌های موجود: "+periods.join("، ");
  if(/مقایسه|رشد|نسبت به|پاداش|تارگت|پلن|پاخور|موجودی|فاکتور|سبد|برند|کالا|چرا|پیشنهاد|تحلیل|درصد|دیروز|امروز|هفته|روزانه/.test(q))return "این نوع تحلیل هنوز در دستیار آماری فعال نشده است. فعلاً فروش ریالی یک دوره و رتبه‌بندی شعب یا فروشندگان در دسترس است.";
  const snapshots=(await env.DB.prepare("SELECT r.store_key,r.report_id,r.date_from,r.date_to,SUM(r.value) total FROM coach_ops_rows r JOIN coach_ops_reports p ON p.id=r.report_id WHERE p.status='ready' AND r.kind='sales' AND r.seller_key='' AND r.period=? GROUP BY r.store_key,r.report_id,r.date_from,r.date_to ORDER BY r.date_to DESC,r.date_from ASC,r.report_id DESC").bind(period).all()).results||[];
+ if(!snapshots.length)return "گزارش فروش شعب برای این دوره در دسترس نیست.";
  const latest=new Map();for(const r of snapshots)if(!latest.has(r.store_key))latest.set(r.store_key,r);
  const names=(await env.DB.prepare("SELECT store_key,store,seller_key,seller_name FROM aban_people").all()).results||[];
  const stores=new Map(names.map(r=>[r.store_key,r.store]));
