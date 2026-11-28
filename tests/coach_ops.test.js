@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import {ensureOps,opsContext,opsHttp,opsUpload,dispatchOps,validateOpsRow} from "../coach_ops.js";
+import {ensureOps,opsContext,opsHttp,opsUpload,dispatchOps,validateOpsRow,summarizeBenchmark} from "../coach_ops.js";
 import worker from "../worker_aban.js";
 
 function fixture(){
@@ -123,4 +123,11 @@ test("row validator rejects mixed units, dates and cross-branch identities",()=>
  assert.equal(validateOpsRow(row("traffic",{date_to:"1405-09-31"}),"traffic"),false);
  assert.equal(validateOpsRow(row("sales",{seller_key:"elsewhere:person"}),"sales"),false);
  assert.equal(validateOpsRow(row("plan",{value:-1}),"plan"),false);
+});
+
+test("anonymous benchmarks: ties, average, maximum, gap, small cohort",()=>{
+ const rows=[100,80,80,60,30].map((total,i)=>({seller_key:"s"+i,total}));
+ assert.deepEqual(summarizeBenchmark(rows,"s1"),{value:80,mean:70,max:100,rank:2,n:5,gap:20});
+ assert.equal(summarizeBenchmark(rows.slice(0,4),"s1"),null);
+ assert.equal(summarizeBenchmark(rows,"unknown"),null);
 });
