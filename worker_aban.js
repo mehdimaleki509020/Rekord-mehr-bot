@@ -139,7 +139,22 @@ export function sellerMessage(person) {
   ].join("\n");
 }
 
-export function branchMessage(branch, people) {
+export function branchBenchmarks(branch, branches, people) {
+  const cohort=branches.filter(b=>b.report_id===branch.report_id&&Number(b.days_elapsed)===Number(branch.days_elapsed)&&Number(b.days_elapsed)>0&&Number.isFinite(Number(b.aban_m)));
+  const lines=[];
+  if(cohort.length>=5&&cohort.some(b=>b.store_key===branch.store_key)){
+    const values=cohort.map(b=>Number(b.aban_m)), own=Number(branch.aban_m), max=Math.max(...values);
+    lines.push("جایگاه فروش شعبه (بازه یکسان؛ "+cohort.length+" شعبه دارای گزارش):");
+    lines.push("رتبه: "+(1+values.filter(v=>v>own).length)+" از "+values.length+" | میانگین: "+money(values.reduce((a,b)=>a+b,0)/values.length)+" | ماکسیمم: "+money(max)+" | فاصله تا اول: "+money(max-own));
+  }else lines.push("مقایسه شبکه: داده هم‌دوره کافی نیست.");
+  if(people.length)lines.push("میانگین فروش فروشندگان دارای رکورد شعبه: "+money(people.reduce((a,p)=>a+Number(p.aban_m),0)/people.length));
+  if(Number(branch.days_elapsed)===30&&Number(branch.mehr_m)>0)lines.push("رشد فروش نسبت به مهر کامل: "+((Number(branch.aban_m)/Number(branch.mehr_m)-1)*100).toLocaleString("fa-IR",{maximumFractionDigits:1})+"٪");
+  return lines;
+}
+export function privateReportRequired(text,isAdmin=false){
+ return /^(?:\/start|شروع|وضعیت من|تیم من|وضعیت شعبه(?:\s.*)?|شبکه|برندگان(?: آبان)?|آخرین گزارش)$/.test(text)||/^ثبت[ ‌-]?نام(?:\s|$)/u.test(text);
+}
+export function branchMessage(branch, people, branches=[]) {
   const date = branch.days_elapsed ? " تا " + Number(branch.days_elapsed).toLocaleString("fa-IR") + " آبان" : " تا آخرین گزارش";
   const rewards = people.map((p) => sellerBonus(p.mehr_m, p.aban_m));
   const prize = supervisorBonus(branch.mehr_m, branch.aban_m, rewards);
@@ -148,6 +163,8 @@ export function branchMessage(branch, people) {
     "🎯 حداقل تارگت: " + money(branch.mehr_m),
     "📊 فروش" + date + ": " + money(branch.aban_m),
     "💰 جایزه سوپروایزر: " + money(prize),
+    "",
+    ...branchBenchmarks(branch,branches,people),
     "",
     "👥 فروشندگان (تارگت | فروش | جایزه):",
   ];
@@ -248,7 +265,8 @@ async function branchStatus(env, store) {
   const branch = await env.DB.prepare("SELECT * FROM aban_stores WHERE store_key=?").bind(storeKey).first();
   if (!branch) return "⏳ اطلاعات فروشگاه «" + store + "» در گزارش آبان یافت نشد.";
   const people = (await env.DB.prepare("SELECT * FROM aban_people WHERE store_key=?").bind(storeKey).all()).results || [];
-  return branchMessage(branch, people);
+  const branches=(await env.DB.prepare("SELECT * FROM aban_stores WHERE report_id=?").bind(branch.report_id).all()).results||[];
+  return branchMessage(branch, people, branches);
 }
 
 async function networkStatus(env) {
@@ -370,6 +388,10 @@ async function hook(request, env) {
   const sup = await supervisorOf(env, user.id);
   const isAdmin = await admin(env, user);
 
+  if (message.chat?.type !== "private" && privateReportRequired(text,isAdmin)) {
+    await send(env,chat,"برای حفظ محرمانگی، این درخواست را در گفت‌وگوی خصوصی ربات ارسال کنید.");
+    return new Response("OK");
+  }
   if (text === "/start" || text === "شروع" || text === "وضعیت من") {
     if (sup) await send(env, chat, await branchStatus(env, sup.store));
     else if (isAdmin) await send(env, chat, [
