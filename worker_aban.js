@@ -333,10 +333,60 @@ async function register(env, userId, input) {
   return sellerMessage(person);
 }
 
+
+// Only an explicitly authorized manager in their own private chat can change roles.
+// A proposed change is bound to the manager, the exact linked account and a short-lived nonce.
+export async function replaceSupervisor(env,message,isAdmin){
+ const raw=String(message.text||"").trim();
+ const propose=/^جایگزینی سرپرست\s+(.+)$/u.exec(raw);
+ const confirm=/^ت[اأ]یید جایگزینی\s+([a-f0-9]{12})$/u.exec(raw);
+ if(!propose&&!confirm)return null;
+ if(!isAdmin||message.chat?.type!=="private"||String(message.chat.id)!==String(message.from?.id))return "این دستور فقط در گفت‌وگوی خصوصی مدیر مجاز است.";
+ const manager=String(message.from.id);
+ await env.DB.prepare("CREATE TABLE IF NOT EXISTS supervisor_pending(manager_id TEXT PRIMARY KEY,nonce TEXT NOT NULL,store_key TEXT NOT NULL,seller_key TEXT NOT NULL,target_id TEXT NOT NULL,expires INTEGER NOT NULL)").run();
+ if(propose){
+  const parts=propose[1].split("|").map(v=>v.trim());
+  if(parts.length!==2||!parts[0]||key(parts[1]).length<3)return "فرمت: جایگزینی سرپرست نام فروشگاه | نام فروشنده";
+  const store=await env.DB.prepare("SELECT store,store_key FROM aban_stores WHERE store_key=?").bind(key(parts[0])).first();
+  if(!store)return "نام دقیق فروشگاه یافت نشد.";
+  const all=(await env.DB.prepare("SELECT seller_key,seller_name FROM aban_people WHERE store_key=?").bind(store.store_key).all()).results||[];
+  const wanted=nameKey(parts[1]);let matches=all.filter(p=>nameKey(p.seller_name)===wanted);
+  if(!matches.length)matches=all.filter(p=>nameKey(p.seller_name).includes(wanted));
+  if(matches.length!==1)return matches.length?"چند فروشنده منطبق است؛ نام کامل را وارد کنید: "+matches.map(p=>p.seller_name).join("، "):"فروشنده یافت نشد.";
+  const p=matches[0],links=(await env.DB.prepare("SELECT user_id FROM aban_links WHERE seller_key=?").bind(p.seller_key).all()).results||[];
+  if(links.length!==1)return "برای این فروشنده حساب ثبت‌شده یکتا یافت نشد؛ هیچ دسترسی تغییر نکرد.";
+  const target=String(links[0].user_id);
+  if(target===manager||await admin(env,{id:target}))return "حساب مدیر را نمی‌توان از این مسیر به سرپرست تبدیل کرد.";
+  const existing=await supervisorOf(env,target);
+  if(existing&&existing.store_key!==store.store_key)return "این حساب سرپرست شعبه دیگری است؛ ابتدا وضعیت آن بررسی شود.";
+  const nonce=crypto.randomUUID().replace(/-/g,"").slice(0,12);
+  await env.DB.prepare("INSERT OR REPLACE INTO supervisor_pending(manager_id,nonce,store_key,seller_key,target_id,expires) VALUES(?,?,?,?,?,?)").bind(manager,nonce,store.store_key,p.seller_key,target,Date.now()+600000).run();
+  const previous=(await env.DB.prepare("SELECT display_name FROM supervisors WHERE store_key=?").bind(store.store_key).all()).results||[];
+  return "فروشگاه: "+store.store+"\nسرپرست جدید: "+p.seller_name+"\nدسترسی سرپرست‌های قبلی این شعبه لغو می‌شود: "+(previous.map(x=>x.display_name).join("، ")||"هیچ‌کس")+"\nبرای تأیید تا ۱۰ دقیقه:\nتایید جایگزینی "+nonce;
+ }
+ const pending=await env.DB.prepare("SELECT * FROM supervisor_pending WHERE manager_id=? AND nonce=? AND expires>=?").bind(manager,confirm[1],Date.now()).first();
+ if(!pending)return "درخواست معتبر نیست یا منقضی شده است. جایگزینی را دوباره آغاز کنید.";
+ const p=await env.DB.prepare("SELECT seller_name,store,store_key FROM aban_people WHERE seller_key=? AND store_key=?").bind(pending.seller_key,pending.store_key).first();
+ const links=(await env.DB.prepare("SELECT user_id FROM aban_links WHERE seller_key=?").bind(pending.seller_key).all()).results||[];
+ const existing=await supervisorOf(env,pending.target_id);
+ if(!p||links.length!==1||String(links[0].user_id)!==pending.target_id||pending.target_id===manager||await admin(env,{id:pending.target_id})||(existing&&existing.store_key!==pending.store_key))return "اطلاعات حساب تغییر کرده است؛ جایگزینی را دوباره آغاز کنید.";
+ // Transactional replacement; consume the pending nonce and keep all sales and admin records.
+ const guard="EXISTS(SELECT 1 FROM supervisor_pending WHERE manager_id=? AND nonce=? AND expires>=?)";
+ const now=Date.now(),args=[manager,confirm[1],now];
+ const result=await env.DB.batch([
+  env.DB.prepare("DELETE FROM supervisors WHERE store_key=? AND "+guard).bind(pending.store_key,...args),
+  env.DB.prepare("INSERT INTO supervisors(user_id,store,store_key,display_name) SELECT ?,?,?,? WHERE "+guard).bind(pending.target_id,p.store,p.store_key,p.seller_name,...args),
+  env.DB.prepare("DELETE FROM supervisor_pending WHERE manager_id=? AND nonce=?").bind(manager,confirm[1])
+ ]);
+ if(!result[1]?.meta?.changes)return "جایگزینی انجام نشد؛ درخواست را دوباره آغاز کنید.";
+ return "✅ "+p.seller_name+" به عنوان تنها سرپرست "+p.store+" ثبت شد. دسترسی سرپرست‌های قبلی شعبه لغو شد؛ سوابق فروش و نقش مدیر بدون تغییر ماند.";
+}
+
 async function assignSupervisor(env, user, message, storeName) {
   if (!(await admin(env, user))) return "⛔ مخصوص مدیر طرح است.";
   const target = message.reply_to_message?.from;
-  if (!target?.id) return "روی پیام سوپروایزر Reply کنید و بنویسید: ثبت سرپرست [نام فروشگاه]";
+  if (!target?.id) return "روی پیام سوپروایزر Reply کنید یا از دستور جایگزینی سرپرست استفاده کنید.";
+  if (target.is_bot || String(target.id)===String(user.id) || await admin(env,target) || message.reply_to_message?.forward_from || message.reply_to_message?.forward_origin || message.reply_to_message?.forward_date) return "ثبت از پیام فورواردشده یا حساب مدیر مجاز نیست؛ از دستور جایگزینی سرپرست استفاده کنید.";
   const store = await env.DB.prepare("SELECT * FROM aban_stores WHERE store_key=?").bind(key(storeName)).first();
   if (!store) return "فروشگاه پیدا نشد؛ ابتدا گزارش فروش آبان را بارگذاری کنید.";
   const display = [target.first_name, target.last_name].filter(Boolean).join(" ") || target.username || String(target.id);
@@ -387,13 +437,15 @@ async function hook(request, env) {
   const text = String(message.text || "").trim();
   const sup = await supervisorOf(env, user.id);
   const isAdmin = await admin(env, user);
+  const replacement = await replaceSupervisor(env,message,isAdmin);
+  if(replacement!==null){await send(env,chat,replacement);return new Response("OK");}
 
   if (message.chat?.type !== "private" && privateReportRequired(text,isAdmin)) {
     await send(env,chat,"برای حفظ محرمانگی، این درخواست را در گفت‌وگوی خصوصی ربات ارسال کنید.");
     return new Response("OK");
   }
   if (text === "/start" || text === "شروع" || text === "وضعیت من") {
-    if (sup) await send(env, chat, await branchStatus(env, sup.store));
+    if (sup && !isAdmin) await send(env, chat, await branchStatus(env, sup.store));
     else if (isAdmin) await send(env, chat, [
       "🏆 لیگ آبان | مدیر طرح",
       "• برای فروش کل و رتبه شعب: شبکه",
