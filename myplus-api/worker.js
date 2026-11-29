@@ -215,7 +215,7 @@ async function coach(turn, env, signal) {
   if (turn.audio) {
     const form = new FormData();
     form.set('file', new Blob([turn.audio], { type: 'audio/wav' }), 'myplus.wav');
-    form.set('model', 'groq/whisper-large-v3');
+    form.set('model', 'openai/gpt-transcribe');
     form.set('language', 'fa');
     const result = await hooshi('/audio/transcriptions', form, env, signal, readProviderJson);
     question = typeof result?.text === 'string' ? result.text.trim().slice(0, MAX_QUESTION) : '';

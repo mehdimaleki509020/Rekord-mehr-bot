@@ -85,6 +85,7 @@ test('reserves once and sends Persian transcription, history and speech through 
     assert.equal(init.redirect, 'manual');
     calls.push(new URL(url).pathname);
     if (url.endsWith('/transcriptions')) {
+      assert.equal(init.body.get('model'), 'openai/gpt-transcribe');
       assert.equal(init.body.get('language'), 'fa');
       assert.equal(init.body.get('file').size, 32044);
       return Response.json({ text: question });
