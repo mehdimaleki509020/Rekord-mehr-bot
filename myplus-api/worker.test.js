@@ -117,7 +117,10 @@ test('retains the text answer if voice generation is unavailable', async t => {
     return new Response(null, { status: 429 });
   });
   const response = await worker.fetch(request({ role: 'seller', audio: wav(), history: [] }), env);
-  assert.deepEqual(await response.json(), { question: 'سلام', answer: 'درود', audioError: 'provider_busy' });
+  assert.deepEqual(await response.json(), {
+    question: 'سلام', answer: 'درود', audioError: 'provider_busy',
+    audioErrorDetail: { stage: 'speech', providerStatus: 429 }
+  });
 });
 
 test('enforces cooldown, Tehran day rollover and lifetime quota with SQLite', async t => {
@@ -147,4 +150,22 @@ test('enforces cooldown, Tehran day rollover and lifetime quota with SQLite', as
     now += 4000;
   }
   assert.equal((await quota.fetch().json()).error, 'pilot_quota');
+});
+
+test('reports the failing provider stage and status without exposing the upstream body', async t => {
+  const { request, env } = harness();
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: { message: 'private upstream payload' } }, { status: 422 })
+  );
+
+  for (const [body, stage] of [
+    [{ audio: wav() }, 'transcription'],
+    [{ text: 'سلام' }, 'chat']
+  ]) {
+    const response = await worker.fetch(request({ role: 'seller', history: [], ...body }), env);
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), {
+      error: 'provider_error', detail: { stage, providerStatus: 422 }
+    });
+  }
 });

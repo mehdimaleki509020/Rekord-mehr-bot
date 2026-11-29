@@ -18,6 +18,19 @@ const errors = {
   network: 'ارتباط با مربی برقرار نشد. اینترنت را بررسی کنید.'
 };
 
+const providerSteps = {
+  transcription: 'تبدیل گفتار به متن',
+  chat: 'ساخت پاسخ مربی',
+  speech: 'ساخت صدای پاسخ'
+};
+
+function diagnostic(detail) {
+  if (!detail || !Object.hasOwn(providerSteps, detail.stage)) return '';
+  const status = Number.isInteger(detail.providerStatus)
+    ? '، کد هوشی ' + detail.providerStatus : '، پاسخی از هوشی دریافت نشد';
+  return ' (' + providerSteps[detail.stage] + status + ')';
+}
+
 let pilotToken = '';
 
 async function api(path, token, signal, body) {
@@ -31,7 +44,11 @@ async function api(path, token, signal, body) {
     signal
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'network');
+  if (!response.ok) {
+    const error = new Error(result.error || 'network');
+    error.detail = result.detail;
+    throw error;
+  }
   return result;
 }
 
@@ -179,7 +196,7 @@ export function setupCoach(container, role) {
       clearHistory();
       coachStatus.textContent = errors.unauthorized;
     }
-    output.textContent = errors[error.message] || errors.network;
+    output.textContent = (errors[error.message] || errors.network) + diagnostic(error.detail);
   }
 
   async function send(data, output) {
@@ -200,7 +217,9 @@ export function setupCoach(container, role) {
       showTurn(result);
       if (data.audio) clearClip();
       else question.value = '';
-      output.textContent = result.audioError ? 'پاسخ متنی آماده است. ساخت صدا این بار موفق نبود.' : 'پاسخ آماده است.';
+      output.textContent = result.audioError
+        ? 'پاسخ متنی آماده است. ساخت صدا این بار موفق نبود.' + diagnostic(result.audioErrorDetail)
+        : 'پاسخ آماده است.';
     } catch (error) {
       handleError(error, output);
     } finally {

@@ -14,10 +14,11 @@ const roles = {
 };
 
 class ApiError extends Error {
-  constructor(status, code) {
+  constructor(status, code, detail) {
     super(code);
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 
@@ -159,6 +160,12 @@ function parseTurn(data) {
   return { role: data.role, history, text: data.text.trim() };
 }
 
+const providerStages = {
+  '/audio/transcriptions': 'transcription',
+  '/chat/completions': 'chat',
+  '/audio/speech': 'speech'
+};
+
 async function hooshi(path, payload, env, signal, read) {
   const headers = { Authorization: 'Bearer ' + env.HOOSHI_API_KEY };
   if (!(payload instanceof FormData)) {
@@ -166,25 +173,34 @@ async function hooshi(path, payload, env, signal, read) {
     payload = JSON.stringify(payload);
   }
 
+  const stage = providerStages[path];
+  const deadline = AbortSignal.timeout(18000);
+  let providerStatus;
   try {
     const response = await fetch(HOOSHI + path, {
       method: 'POST',
       headers,
       body: payload,
       redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(18000)])
+      signal: AbortSignal.any([signal, deadline])
     });
+    providerStatus = response.status;
     if (!response.ok) {
       await response.body?.cancel();
-      if (response.status === 429) throw new ApiError(503, 'provider_busy');
-      if ([401, 402, 403].includes(response.status)) throw new ApiError(503, 'provider_access');
-      throw new ApiError(502, 'provider_error');
+      const detail = { stage, providerStatus };
+      if (providerStatus === 429) throw new ApiError(503, 'provider_busy', detail);
+      if ([401, 402, 403].includes(providerStatus)) {
+        throw new ApiError(503, 'provider_access', detail);
+      }
+      if (providerStatus === 504) throw new ApiError(504, 'provider_timeout', detail);
+      throw new ApiError(502, 'provider_error', detail);
     }
     return await read(response);
   } catch (error) {
-    if (error instanceof ApiError) throw error;
-    const timeout = error.name === 'TimeoutError';
-    throw new ApiError(timeout ? 504 : 502, timeout ? 'provider_timeout' : 'provider_error');
+    if (error instanceof ApiError && error.detail) throw error;
+    const timeout = deadline.aborted || error?.name === 'TimeoutError';
+    const detail = { stage, providerStatus };
+    throw new ApiError(timeout ? 504 : 502, timeout ? 'provider_timeout' : 'provider_error', detail);
   }
 }
 
@@ -219,7 +235,9 @@ async function coach(turn, env, signal) {
     ]
   }, env, signal, readProviderJson);
   const answer = result?.choices?.[0]?.message?.content;
-  if (typeof answer !== 'string' || !answer.trim()) throw new ApiError(502, 'provider_error');
+  if (typeof answer !== 'string' || !answer.trim()) {
+    throw new ApiError(502, 'provider_error', { stage: 'chat', providerStatus: 200 });
+  }
 
   const reply = { question, answer: answer.trim().slice(0, MAX_ANSWER) };
   if (turn.audio) {
@@ -235,7 +253,9 @@ async function coach(turn, env, signal) {
         }
         return readBytes(response.body, 750000, new ApiError(502, 'provider_error'));
       });
-      if (!audio.length) throw new ApiError(502, 'provider_error');
+      if (!audio.length) {
+        throw new ApiError(502, 'provider_error', { stage: 'speech', providerStatus: 200 });
+      }
       let binary = '';
       for (let offset = 0; offset < audio.length; offset += 8192) {
         binary += String.fromCharCode(...audio.subarray(offset, offset + 8192));
@@ -243,6 +263,7 @@ async function coach(turn, env, signal) {
       reply.audio = btoa(binary);
     } catch (error) {
       reply.audioError = error instanceof ApiError ? error.code : 'provider_error';
+      reply.audioErrorDetail = error instanceof ApiError ? error.detail : undefined;
     }
   }
   return reply;
@@ -288,7 +309,9 @@ export default {
       if (!reservation.ok) throw new ApiError(503, 'pilot_unavailable');
       return json(await coach(turn, env, request.signal));
     } catch (error) {
-      if (error instanceof ApiError) return json({ error: error.code }, error.status);
+      if (error instanceof ApiError) {
+        return json({ error: error.code, detail: error.detail }, error.status);
+      }
       return json({ error: 'pilot_unavailable' }, 503);
     }
   }
