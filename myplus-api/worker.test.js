@@ -82,7 +82,7 @@ test('reserves once and sends Persian transcription, history and speech through 
 
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(init.headers.Authorization, 'Bearer test-key');
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     calls.push(new URL(url).pathname);
     if (url.endsWith('/transcriptions')) {
       assert.equal(init.body.get('language'), 'fa');
@@ -168,4 +168,19 @@ test('reports the failing provider stage and status without exposing the upstrea
       error: 'provider_error', detail: { stage, providerStatus: 422 }
     });
   }
+});
+
+test('rejects a provider redirect without sending credentials to its destination', async t => {
+  const { request, env } = harness();
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(new URL(url).origin, 'https://api.hooshi.ai');
+    assert.equal(options.redirect, 'manual');
+    return new Response(null, { status: 307, headers: { Location: 'https://other.example' } });
+  });
+  const response = await worker.fetch(request({ role: 'seller', history: [], text: 'سلام' }), env);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), {
+    error: 'provider_error', detail: { stage: 'chat', providerStatus: 307 }
+  });
+  assert.equal(fetch.mock.callCount(), 1);
 });

@@ -181,7 +181,8 @@ async function hooshi(path, payload, env, signal, read) {
       method: 'POST',
       headers,
       body: payload,
-      redirect: 'error',
+      // Workers supports manual redirects. The non-2xx check below rejects them.
+      redirect: 'manual',
       signal: AbortSignal.any([signal, deadline])
     });
     providerStatus = response.status;
