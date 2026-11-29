@@ -249,3 +249,26 @@ test('uses a personal voice only when its identifier is configured on the worker
   const response = await worker.fetch(request({ role: 'seller', audio: wav(), history: [] }), env);
   assert.deepEqual(await response.json(), { question: 'سلام', answer: 'درود', audio: 'AQID' });
 });
+
+test('ranks owner guidance ahead of dated facts and excludes unrelated or undated records', async t => {
+  const { request, env } = harness();
+  env.MYPLUS_COACH_GUIDANCE = JSON.stringify([
+    { topic: 'ظروف استيل', text: 'راهنمایی-نمونه-مدیر' },
+    { topic: 'چای‌ساز برقی', text: 'نامرتبط-با-سؤال' }
+  ]);
+  env.MYPLUS_COACH_FILE_FACTS = JSON.stringify([
+    { topic: 'فروش ظروف استیل', text: 'عدد-نمونه-گزارش', period: 'آبان ۱۴۰۵' },
+    { topic: 'ظروف استیل', text: 'عدد-بدون-دوره' }
+  ]);
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    const { messages } = JSON.parse(body);
+    const system = messages[0].content;
+    assert.ok(system.indexOf('راهنمایی-نمونه-مدیر') >= 0);
+    assert.ok(system.indexOf('راهنمایی-نمونه-مدیر') < system.indexOf('عدد-نمونه-گزارش'));
+    assert.match(system, /آبان ۱۴۰۵/);
+    assert.doesNotMatch(system, /نامرتبط-با-سؤال|عدد-بدون-دوره/);
+    return Response.json({ choices: [{ message: { content: 'یک سؤال درباره بودجه بپرس.' } }] });
+  });
+  const response = await worker.fetch(request({ role: 'seller', text: 'ظروف استیل چی پیشنهاد بدم؟', history: [] }), env);
+  assert.equal(response.status, 200);
+});
