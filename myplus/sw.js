@@ -1,4 +1,4 @@
-const CACHE = 'myplus-demo-v3';
+const CACHE = 'myplus-demo-v4';
 const SHELL = ['/', '/rules.js', '/coach.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {

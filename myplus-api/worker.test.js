@@ -93,10 +93,14 @@ test('reserves once and sends Persian transcription, history and speech through 
     if (url.endsWith('/completions')) {
       const { messages, max_completion_tokens } = JSON.parse(init.body);
       assert.equal(max_completion_tokens, 350);
+      assert.match(messages[0].content, /اقدام برای شیفت امروز/);
       assert.deepEqual(messages.slice(1).map(message => message.content), ['سلام', 'درود', question]);
       return Response.json({ choices: [{ message: { content: answer } }] });
     }
-    assert.equal(JSON.parse(init.body).input, answer);
+    const speech = JSON.parse(init.body);
+    assert.equal(speech.input, answer);
+    assert.equal(speech.voice, 'ash');
+    assert.equal(speech.speed, 1.15);
     return new Response(voice, { headers: { 'Content-Type': 'audio/mpeg' } });
   });
 
@@ -184,4 +188,64 @@ test('rejects a provider redirect without sending credentials to its destination
     error: 'provider_error', detail: { stage: 'chat', providerStatus: 307 }
   });
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('remembers pilot sign-in in a signed cookie with expiration and logout', async t => {
+  const { request, env, calls } = harness();
+  let now = Date.parse('2026-11-29T20:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  const login = await worker.fetch(request(undefined, {}, '/api/session'), env);
+  const setCookie = login.headers.get('Set-Cookie');
+  assert.match(setCookie, /^__Host-myplus-session=[^;]+; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=604800$/);
+  assert.ok(!setCookie.includes(env.MYPLUS_PILOT_TOKEN));
+  const cookie = setCookie.split(';')[0];
+
+  function sessionRequest(path = 'session', cookieValue = cookie, headers = {}) {
+    return new Request('https://myplus.example/api/' + path, {
+      method: 'POST', headers: { Cookie: cookieValue, ...headers }
+    });
+  }
+
+  const resumed = await worker.fetch(sessionRequest(), env);
+  assert.deepEqual(await resumed.json(), { ok: true });
+  assert.equal(resumed.headers.get('Set-Cookie'), null);
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ choices: [{ message: { content: 'این سؤال را از مشتری بپرس.' } }] })
+  );
+  const turn = new Request('https://myplus.example/api/turn', {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'سلام', role: 'seller', history: [] })
+  });
+  assert.equal((await worker.fetch(turn, env)).status, 200);
+  assert.deepEqual(calls, ['quota']);
+
+  const tampered = cookie.slice(0, -1) + (cookie.endsWith('a') ? 'b' : 'a');
+  assert.equal((await worker.fetch(sessionRequest('session', tampered), env)).status, 401);
+  assert.equal((await worker.fetch(sessionRequest(), { ...env, MYPLUS_PILOT_TOKEN: 'x'.repeat(40) })).status, 401);
+
+  const crossOriginLogout = await worker.fetch(sessionRequest('logout', cookie, { Origin: 'https://other.example' }), env);
+  assert.equal(crossOriginLogout.status, 403);
+  assert.equal(crossOriginLogout.headers.get('Set-Cookie'), null);
+  const logout = await worker.fetch(sessionRequest('logout'), env);
+  assert.match(logout.headers.get('Set-Cookie'), /^__Host-myplus-session=;.* Max-Age=0$/);
+  assert.equal((await worker.fetch(sessionRequest('session', ''), env)).status, 401);
+
+  now += 7 * 86400000;
+  assert.equal((await worker.fetch(sessionRequest(), env)).status, 401);
+});
+
+test('uses a personal voice only when its identifier is configured on the worker', async t => {
+  const { request, env } = harness();
+  env.MYPLUS_VOICE_ID = 'test-voice-id';
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    if (url.endsWith('/transcriptions')) return Response.json({ text: 'سلام' });
+    if (url.endsWith('/completions')) return Response.json({ choices: [{ message: { content: 'درود' } }] });
+    assert.deepEqual(JSON.parse(body), {
+      model: 'elevenlabs/eleven_v4', voice: 'test-voice-id', speed: 1.15, input: 'درود'
+    });
+    return new Response(new Uint8Array([1, 2, 3]), { headers: { 'Content-Type': 'audio/mpeg' } });
+  });
+  const response = await worker.fetch(request({ role: 'seller', audio: wav(), history: [] }), env);
+  assert.deepEqual(await response.json(), { question: 'سلام', answer: 'درود', audio: 'AQID' });
 });

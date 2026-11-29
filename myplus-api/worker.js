@@ -1,5 +1,8 @@
 const HOOSHI = 'https://api.hooshi.ai/v1';
 const TOKEN_FORMAT = /^[A-Za-z0-9_-]{32,128}$/;
+const SESSION_COOKIE = '__Host-myplus-session';
+const SESSION_SECONDS = 7 * 24 * 60 * 60;
+const encoder = new TextEncoder();
 const AUDIO_BYTES = 44 + 30 * 16000 * 2;
 const REQUEST_BYTES = Math.ceil(AUDIO_BYTES / 3) * 4 + 24000;
 const DAILY_TURNS = 20;
@@ -22,11 +25,10 @@ class ApiError extends Error {
   }
 }
 
-function json(data, status = 200) {
-  return Response.json(data, {
-    status,
-    headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }
-  });
+function json(data, status = 200, cookie) {
+  const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+  if (cookie) headers['Set-Cookie'] = cookie;
+  return Response.json(data, { status, headers });
 }
 
 function isoDayInTehran(now) {
@@ -67,10 +69,9 @@ export class MyPlusQuota {
   }
 }
 
-async function authorized(request, expected) {
+async function validPilotCode(request, expected) {
   const supplied = request.headers.get('Authorization')?.match(/^Bearer (.+)$/)?.[1];
   if (!TOKEN_FORMAT.test(supplied ?? '')) return false;
-  const encoder = new TextEncoder();
   const [actualHash, expectedHash] = await Promise.all(
     [supplied, expected].map(token => crypto.subtle.digest('SHA-256', encoder.encode(token)))
   );
@@ -79,6 +80,36 @@ async function authorized(request, expected) {
   const actual = new Uint8Array(actualHash);
   const target = new Uint8Array(expectedHash);
   return actual.reduce((diff, byte, i) => diff | (byte ^ target[i]), 0) === 0;
+}
+
+function sessionCookie(value, maxAge) {
+  return SESSION_COOKIE + '=' + value + '; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=' + maxAge;
+}
+
+function sessionKey(token) {
+  return crypto.subtle.importKey(
+    'raw', encoder.encode(token), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']
+  );
+}
+
+async function newSession(token) {
+  const expires = Math.floor(Date.now() / 1000) + SESSION_SECONDS;
+  const ticket = expires + '.' + crypto.randomUUID();
+  const signature = await crypto.subtle.sign('HMAC', await sessionKey(token), encoder.encode(ticket));
+  const hex = Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, '0')).join('');
+  return sessionCookie(ticket + '.' + hex, SESSION_SECONDS);
+}
+
+async function validSession(request, token) {
+  const cookie = request.headers.get('Cookie')?.split(';')
+    .map(part => part.trim()).find(part => part.startsWith(SESSION_COOKIE + '='));
+  const value = cookie?.slice(SESSION_COOKIE.length + 1);
+  const match = value?.match(/^(\d{10})\.([0-9a-f-]{36})\.([0-9a-f]{64})$/);
+  if (!match || Number(match[1]) <= Math.floor(Date.now() / 1000)) return false;
+  const signature = Uint8Array.from(match[3].match(/../g), pair => Number.parseInt(pair, 16));
+  return crypto.subtle.verify(
+    'HMAC', await sessionKey(token), signature, encoder.encode(match[1] + '.' + match[2])
+  );
 }
 
 async function readBytes(body, maximum, error) {
@@ -222,10 +253,16 @@ async function coach(turn, env, signal) {
     if (!question) throw new ApiError(422, 'empty_audio');
   }
 
-  const system = `مربی مای‌پلاس برای فروش ظروف و لوازم غیربرقی خانه هستی. نقش نمایشی کاربر: ${roles[turn.role]}.
-به فارسی روان و محاوره‌ای محترمانه، در حداکثر سه جمله کوتاه و قابل خواندن پاسخ بده.
-یک پیشنهاد عملی و متناسب با نقش ارائه بده. بدون جدول، نشانه‌گذاری مارک‌داون یا ایموجی.
-به فروش واقعی، پرونده همکاران و اطلاعات داخلی دسترسی نداری؛ رقم یا سیاست داخلی نساز.`;
+  const assignment = {
+    seller: 'یک اقدام برای همین مشتری و جمله‌ای بده که فروشنده بتواند عیناً بگوید. از نیاز و بودجه شروع کن، مزیت مرتبط را نشان بده و با سؤال انتخابی معامله را جلو ببر. برای ایراد قیمت، دو انتخاب روشن بده و فشار نیاور.',
+    supervisor: 'یک تمرین کوتاه یا اقدام برای شیفت امروز بده و بگو سرپرست کدام رفتار قابل مشاهده را بررسی کند.',
+    manager: 'یک تصمیم اجرایی برای شعب یا سبد کالا پیشنهاد بده و یک شاخص مشخص برای سنجش اثر آن بگو.'
+  };
+  const system = `تو مربی عملی فروش ظروف و لوازم غیربرقی خانه در مای‌پلاس هستی. نقش نمایشی کاربر: ${roles[turn.role]}.
+فرض کن کاربر وسط شیفت است. در حداکثر سه جمله کوتاه به فارسی گفتاری ایران، مستقیم برو سر پیشنهاد. لحن همکار باتجربه را داشته باش؛ بدون مقدمه، تیتر، فهرست، اصطلاح بازاریابی، مارک‌داون یا ایموجی.
+${assignment[turn.role]}
+اگر پرسید امروز چه بفروشم و اطلاعات نداری، یک پیشنهاد مشروط بر نوع نیاز مشتری بده و یک سؤال کوتاه بپرس که انتخاب را دقیق کند.
+به موجودی، قیمت، فروش واقعی و سیاست داخلی دسترسی نداری؛ رقم، ویژگی محصول یا شرایط فروش را حدس نزن. اگر اطلاعاتی لازم است که نداری، پیشنهاد را مشروط بیان کن.`;
   const result = await hooshi('/chat/completions', {
     model: 'openai/gpt-5.4-mini',
     max_completion_tokens: 350,
@@ -243,11 +280,16 @@ async function coach(turn, env, signal) {
   const reply = { question, answer: answer.trim().slice(0, MAX_ANSWER) };
   if (turn.audio) {
     try {
+      const personalVoice = env.MYPLUS_VOICE_ID?.trim();
+      const voice = personalVoice
+        ? { model: 'elevenlabs/eleven_v4', voice: personalVoice }
+        : {
+            model: 'openai/gpt-4o-mini-tts',
+            voice: 'ash',
+            instructions: 'با صدای مردانه، به فارسی محاوره‌ای ایران، مثل همکار فروش باتجربه بخوان. طبیعی و کمی تندتر، بدون مکث کش‌دار یا لحن گوینده مستند.'
+          };
       const audio = await hooshi('/audio/speech', {
-        model: 'openai/gpt-4o-mini-tts',
-        voice: 'coral',
-        input: reply.answer,
-        instructions: 'به فارسی معیار ایران، طبیعی، صمیمی و با سرعت متوسط بخوان.'
+        ...voice, speed: 1.15, input: reply.answer
       }, env, signal, response => {
         if (!response.headers.get('Content-Type')?.startsWith('audio/mpeg')) {
           throw new ApiError(502, 'provider_error');
@@ -274,18 +316,27 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
-    if (!['/api/session', '/api/turn'].includes(url.pathname)) {
+    if (!['/api/session', '/api/logout', '/api/turn'].includes(url.pathname)) {
       return json({ error: 'not_found' }, 404);
     }
     if (request.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return json({ error: 'forbidden' }, 403);
+    if (url.pathname === '/api/logout') {
+      return json({ ok: true }, 200, sessionCookie('', 0));
+    }
     if (!TOKEN_FORMAT.test(env.MYPLUS_PILOT_TOKEN ?? '') || !env.HOOSHI_API_KEY?.trim() ||
         !env.MYPLUS_QUOTA) {
       return json({ error: 'pilot_unavailable' }, 503);
     }
     try {
-      if (!await authorized(request, env.MYPLUS_PILOT_TOKEN)) {
+      const token = env.MYPLUS_PILOT_TOKEN;
+      if (request.headers.has('Authorization')) {
+        if (!await validPilotCode(request, token)) return json({ error: 'unauthorized' }, 401);
+        if (url.pathname === '/api/session') {
+          return json({ ok: true }, 200, await newSession(token));
+        }
+      } else if (!await validSession(request, token)) {
         return json({ error: 'unauthorized' }, 401);
       }
       if (url.pathname === '/api/session') return json({ ok: true });

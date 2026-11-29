@@ -31,16 +31,16 @@ function diagnostic(detail) {
   return ' (' + providerSteps[detail.stage] + status + ')';
 }
 
-let pilotToken = '';
-
-async function api(path, token, signal, body) {
-  const headers = { Authorization: 'Bearer ' + token };
+async function api(path, signal, { token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
   if (body) headers['Content-Type'] = 'application/json';
   const response = await fetch('/api/' + path, {
     method: 'POST',
     headers,
     body: body && JSON.stringify(body),
     cache: 'no-store',
+    credentials: 'same-origin',
     signal
   });
   const result = await response.json().catch(() => ({}));
@@ -116,6 +116,8 @@ export function setupCoach(container, role) {
   let previewUrl;
   let clip;
   let busy = false;
+  let checkingSession = true;
+  let signedIn = false;
 
   function syncControls() {
     const microphoneActive = Boolean(recording);
@@ -125,14 +127,14 @@ export function setupCoach(container, role) {
     record.classList.toggle('recording', recording?.recorder?.state === 'recording');
     record.setAttribute('aria-label', recording?.recorder?.state === 'recording' ? 'پایان ضبط' : 'شروع ضبط');
     sendVoice.hidden = !clip;
-    sendVoice.disabled = busy || !pilotToken || microphoneActive;
+    sendVoice.disabled = busy || !signedIn || microphoneActive;
     discard.hidden = !clip;
     discard.disabled = busy;
-    pilotForm.hidden = Boolean(pilotToken);
-    pilotExit.hidden = !pilotToken;
-    pilotExit.disabled = busy;
-    pilotEnter.disabled = busy || microphoneActive;
-    ask.disabled = busy || microphoneActive || !pilotToken;
+    pilotForm.hidden = checkingSession || signedIn;
+    pilotExit.hidden = !signedIn;
+    pilotExit.disabled = busy || microphoneActive;
+    pilotEnter.disabled = checkingSession || busy || microphoneActive;
+    ask.disabled = busy || microphoneActive || !signedIn;
   }
 
   function clearClip() {
@@ -192,7 +194,7 @@ export function setupCoach(container, role) {
   function handleError(error, output) {
     if (lifecycle.signal.aborted) return;
     if (error.message === 'unauthorized') {
-      pilotToken = '';
+      signedIn = false;
       clearHistory();
       coachStatus.textContent = errors.unauthorized;
     }
@@ -200,7 +202,7 @@ export function setupCoach(container, role) {
   }
 
   async function send(data, output) {
-    if (busy || recording || !pilotToken) return;
+    if (busy || recording || !signedIn) return;
     busy = true;
     syncControls();
     coachStatus.textContent = '';
@@ -210,8 +212,8 @@ export function setupCoach(container, role) {
     try {
       const payload = data.audio ? { audio: await encodeWav(data.audio) } : data;
       if (lifecycle.signal.aborted) return;
-      const result = await api('turn', pilotToken, lifecycle.signal, {
-        ...payload, role, history: history.slice(-4)
+      const result = await api('turn', lifecycle.signal, {
+        body: { ...payload, role, history: history.slice(-4) }
       });
       if (lifecycle.signal.aborted) return;
       showTurn(result);
@@ -237,10 +239,10 @@ export function setupCoach(container, role) {
     syncControls();
     coachStatus.textContent = 'در حال بررسی کد ورود…';
     try {
-      const result = await api('session', token, lifecycle.signal);
+      const result = await api('session', lifecycle.signal, { token });
       if (!result.ok) throw new Error('pilot_unavailable');
       if (lifecycle.signal.aborted) return;
-      pilotToken = token;
+      signedIn = true;
       coachStatus.textContent = 'مربی آماده گفت‌وگو است.';
     } catch (error) {
       handleError(error, coachStatus);
@@ -250,14 +252,25 @@ export function setupCoach(container, role) {
     }
   };
 
-  pilotExit.onclick = () => {
-    pilotToken = '';
-    clearHistory();
-    clearClip();
-    question.value = '';
-    voiceStatus.textContent = '';
-    coachStatus.textContent = 'از گفت‌وگو خارج شدید.';
+  pilotExit.onclick = async () => {
+    if (busy || recording) return;
+    busy = true;
     syncControls();
+    try {
+      await api('logout', lifecycle.signal);
+      if (lifecycle.signal.aborted) return;
+      signedIn = false;
+      clearHistory();
+      clearClip();
+      question.value = '';
+      voiceStatus.textContent = '';
+      coachStatus.textContent = 'از مربی خارج شدی.';
+    } catch (error) {
+      handleError(error, coachStatus);
+    } finally {
+      busy = false;
+      syncControls();
+    }
   };
 
   record.onclick = async () => {
@@ -341,6 +354,18 @@ export function setupCoach(container, role) {
     if (question.value.trim()) send({ text: question.value.trim() }, coachStatus);
   };
   syncControls();
+  api('session', lifecycle.signal)
+    .then(result => {
+      if (!lifecycle.signal.aborted) signedIn = result.ok === true;
+    })
+    .catch(() => {
+      // An expired or missing session is the normal logged-out state.
+    })
+    .finally(() => {
+      if (lifecycle.signal.aborted) return;
+      checkingSession = false;
+      syncControls();
+    });
 
   return () => {
     lifecycle.abort();
