@@ -1,9 +1,18 @@
 {
   "name": "myplus-demo",
+  "main": "./myplus-api/worker.js",
   "compatibility_date": "2026-09-22",
   "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
   "assets": {
     "directory": "./myplus",
-    "not_found_handling": "single-page-application"
-  }
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "MYPLUS_QUOTA", "class_name": "MyPlusQuota" }]
+  },
+  "migrations": [{ "tag": "myplus-quota-v1", "new_sqlite_classes": ["MyPlusQuota"] }]
 }

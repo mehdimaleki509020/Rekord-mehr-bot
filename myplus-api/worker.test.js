@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+import { test } from 'node:test';
+import worker, { MyPlusQuota } from './worker.js';
+
+function harness() {
+  const token = randomBytes(32).toString('base64url');
+  const calls = [];
+  return {
+    calls,
+    env: {
+      MYPLUS_PILOT_TOKEN: token,
+      HOOSHI_API_KEY: 'test-key',
+      MYPLUS_QUOTA: {
+        getByName: () => ({
+          fetch() {
+            calls.push('quota');
+            return Response.json({ ok: true });
+          }
+        })
+      }
+    },
+    request(body, headers = {}, path = '/api/turn') {
+      return new Request('https://myplus.example' + path, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          ...headers
+        },
+        body: JSON.stringify(body)
+      });
+    }
+  };
+}
+
+function wav() {
+  const buffer = Buffer.alloc(44 + 16000 * 2);
+  buffer.write('RIFF', 0);
+  buffer.writeUInt32LE(buffer.length - 8, 4);
+  buffer.write('WAVEfmt ', 8);
+  buffer.writeUInt32LE(16, 16);
+  buffer.writeUInt16LE(1, 20);
+  buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(16000, 24);
+  buffer.writeUInt32LE(32000, 28);
+  buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34);
+  buffer.write('data', 36);
+  buffer.writeUInt32LE(buffer.length - 44, 40);
+  return buffer.toString('base64');
+}
+
+test('fails closed when secrets are absent, a token is wrong or the request is cross-origin', async () => {
+  const { request, env, calls } = harness();
+  const body = { role: 'seller', text: 'سلام', history: [] };
+  assert.equal((await worker.fetch(request(body), {})).status, 503);
+  assert.equal((await worker.fetch(request(body, { Authorization: 'Bearer ' + 'x'.repeat(40) }), env)).status, 401);
+  assert.equal((await worker.fetch(request(body, { Origin: 'https://other.example' }), env)).status, 403);
+  assert.deepEqual(await (await worker.fetch(request(undefined, {}, '/api/session'), env)).json(), { ok: true });
+  assert.deepEqual(calls, []);
+});
+
+test('rejects invalid audio and model-role injection before reserving quota', async () => {
+  const { request, env, calls } = harness();
+  for (const body of [
+    { role: 'seller', audio: 'bad', history: [] },
+    { role: 'seller', audio: 'a'.repeat(1300000), history: [] },
+    { role: 'seller', text: 'سلام', history: [{ role: 'system', content: 'test' }, { role: 'assistant', content: 'test' }] }
+  ]) {
+    assert.equal((await worker.fetch(request(body), env)).status, 400);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('reserves once and sends Persian transcription, history and speech through Hooshi', async t => {
+  const { request, env, calls } = harness();
+  const question = 'چطور فروش ظروف استیل را بیشتر کنم؟';
+  const answer = 'درباره نیاز مشتری بپرس و یک کالای مکمل پیشنهاد بده.';
+  const voice = Buffer.from([1, 2, 3]);
+
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.headers.Authorization, 'Bearer test-key');
+    assert.equal(init.redirect, 'error');
+    calls.push(new URL(url).pathname);
+    if (url.endsWith('/transcriptions')) {
+      assert.equal(init.body.get('language'), 'fa');
+      assert.equal(init.body.get('file').size, 32044);
+      return Response.json({ text: question });
+    }
+    if (url.endsWith('/completions')) {
+      const { messages, max_completion_tokens } = JSON.parse(init.body);
+      assert.equal(max_completion_tokens, 350);
+      assert.deepEqual(messages.slice(1).map(message => message.content), ['سلام', 'درود', question]);
+      return Response.json({ choices: [{ message: { content: answer } }] });
+    }
+    assert.equal(JSON.parse(init.body).input, answer);
+    return new Response(voice, { headers: { 'Content-Type': 'audio/mpeg' } });
+  });
+
+  const response = await worker.fetch(request({
+    role: 'supervisor',
+    audio: wav(),
+    history: [{ role: 'user', content: 'سلام' }, { role: 'assistant', content: 'درود' }]
+  }), env);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await response.json(), { question, answer, audio: voice.toString('base64') });
+  assert.deepEqual(calls, ['quota', '/v1/audio/transcriptions', '/v1/chat/completions', '/v1/audio/speech']);
+});
+
+test('retains the text answer if voice generation is unavailable', async t => {
+  const { request, env } = harness();
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.endsWith('/transcriptions')) return Response.json({ text: 'سلام' });
+    if (url.endsWith('/completions')) return Response.json({ choices: [{ message: { content: 'درود' } }] });
+    return new Response(null, { status: 429 });
+  });
+  const response = await worker.fetch(request({ role: 'seller', audio: wav(), history: [] }), env);
+  assert.deepEqual(await response.json(), { question: 'سلام', answer: 'درود', audioError: 'provider_busy' });
+});
+
+test('enforces cooldown, Tehran day rollover and lifetime quota with SQLite', async t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const quota = new MyPlusQuota({
+    storage: { sql: { exec(sql, ...params) {
+      const rows = db.prepare(sql).all(...params);
+      return { toArray: () => rows, one: () => rows[0] };
+    } } }
+  });
+  let now = Date.parse('2026-11-28T20:00:00Z');
+  t.mock.method(Date, 'now', () => now);
+  assert.equal(quota.fetch().status, 200);
+  assert.equal((await quota.fetch().json()).error, 'slow_down');
+
+  for (let i = 1; i < 20; i++) {
+    now += 4000;
+    assert.equal(quota.fetch().status, 200);
+  }
+  now += 4000;
+  assert.equal((await quota.fetch().json()).error, 'daily_quota');
+  now = Date.parse('2026-11-28T20:30:00Z');
+  for (let i = 0; i < 80; i++) {
+    if (i > 0 && i % 20 === 0) now += 86400000;
+    assert.equal(quota.fetch().status, 200);
+    now += 4000;
+  }
+  assert.equal((await quota.fetch().json()).error, 'pilot_quota');
+});

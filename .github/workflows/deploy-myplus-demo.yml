@@ -2,7 +2,7 @@ name: Deploy MyPlus demo
 on:
   push:
     branches: [feature/myplus-app]
-    paths: ['myplus/**', 'wrangler.myplus.jsonc', '.github/workflows/deploy-myplus-demo.yml']
+    paths: ['myplus/**', 'myplus-api/**', 'wrangler.myplus.jsonc', '.github/workflows/deploy-myplus-demo.yml']
   workflow_dispatch:
 jobs:
   demo:
@@ -16,6 +16,8 @@ jobs:
       - name: Verify demo assets and reward logic
         run: |
           node --input-type=module -e "import {sellerBonus} from './myplus/rules.js'; import assert from 'node:assert/strict'; assert.equal(sellerBonus(800,1200),12); assert.equal(sellerBonus(800,2500),20); assert.equal(sellerBonus(100,399),0)"
+          node --test myplus-api/worker.test.js
+          node --check myplus/coach.js
           node --check myplus/sw.js
           node --input-type=module -e "import fs from 'node:fs'; const html=fs.readFileSync('myplus/index.html','utf8'); fs.writeFileSync('/tmp/myplus-check.mjs',html.split('<script type=\"module\">')[1].split('</script>')[0]);"
           node --check /tmp/myplus-check.mjs
