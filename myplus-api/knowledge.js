@@ -12,7 +12,7 @@ function words(text) {
   return new Set(normalize(text).split(' ').filter(word => word.length >= 3 && !stopWords.has(word)));
 }
 
-function relevantEntries(raw, queryWords, requirePeriod) {
+function entriesFrom(raw) {
   if (typeof raw !== 'string' || raw.length > 24000) return [];
   let entries;
   try {
@@ -20,17 +20,20 @@ function relevantEntries(raw, queryWords, requirePeriod) {
   } catch {
     return [];
   }
-  if (!Array.isArray(entries)) return [];
+  return Array.isArray(entries) ? entries.slice(0, 80) : [];
+}
 
-  return entries.slice(0, 80)
+function relevantEntries(entries, queryWords, requirePeriod) {
+  return entries
     .filter(entry => typeof entry?.topic === 'string' && typeof entry.text === 'string' &&
       entry.topic.trim() && entry.text.trim() &&
       (!requirePeriod || (typeof entry.period === 'string' && entry.period.trim())))
     .map(entry => {
       const topic = entry.topic.trim().slice(0, 150);
-      const text = entry.text.trim().slice(0, 650);
+      const text = entry.text.trim().slice(0, 1500);
       const period = typeof entry.period === 'string' ? entry.period.trim().slice(0, 100) : '';
-      const score = [...words(topic)].filter(word => queryWords.has(word)).length;
+      const score = [...words(topic)].filter(word => queryWords.has(word)).length * 3 +
+        [...words(text)].filter(word => queryWords.has(word)).length;
       return { topic, text, ...(period ? { period } : {}), score };
     })
     .filter(entry => entry.score > 0)
@@ -39,14 +42,14 @@ function relevantEntries(raw, queryWords, requirePeriod) {
     .map(({ score, ...entry }) => entry);
 }
 
-export function coachKnowledge(env, question, history) {
+export function coachKnowledge(env, question, history, references = []) {
   const previousQuestion = history.at(-2)?.content ?? '';
   const query = words(question);
   if (query.size <= 3) {
     for (const word of words(previousQuestion)) query.add(word);
   }
   return JSON.stringify({
-    owner_guidance: relevantEntries(env.MYPLUS_COACH_GUIDANCE, query, false),
-    approved_file_facts: relevantEntries(env.MYPLUS_COACH_FILE_FACTS, query, true)
+    owner_guidance: relevantEntries([...references, ...entriesFrom(env.MYPLUS_COACH_GUIDANCE)], query, false),
+    approved_file_facts: relevantEntries(entriesFrom(env.MYPLUS_COACH_FILE_FACTS), query, true)
   });
 }

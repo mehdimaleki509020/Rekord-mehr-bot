@@ -60,7 +60,7 @@ function base64(bytes) {
   return btoa(binary);
 }
 
-async function encodeWav(clip) {
+export async function encodeWav(clip) {
   const Context = window.AudioContext || window.webkitAudioContext;
   const Offline = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!Context || !Offline) throw new Error('invalid_audio');

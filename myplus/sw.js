@@ -1,5 +1,5 @@
-const CACHE = 'myplus-demo-v4';
-const SHELL = ['/', '/rules.js', '/coach.js', '/icon.svg', '/manifest.webmanifest'];
+const CACHE = 'myplus-demo-v5';
+const SHELL = ['/', '/rules.js', '/coach.js', '/references.js', '/icon.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

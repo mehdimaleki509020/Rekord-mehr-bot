@@ -272,3 +272,59 @@ test('ranks owner guidance ahead of dated facts and excludes unrelated or undate
   const response = await worker.fetch(request({ role: 'seller', text: 'ظروف استیل چی پیشنهاد بدم؟', history: [] }), env);
   assert.equal(response.status, 200);
 });
+
+test('only the manager session can add references and the coach uses saved entries', async t => {
+  const { request, env } = harness();
+  env.MYPLUS_REFERENCE_TOKEN = randomBytes(32).toString('base64url');
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const bank = new MyPlusQuota({
+    storage: { sql: { exec(sql, ...params) {
+      const rows = db.prepare(sql).all(...params);
+      return { toArray: () => rows, one: () => rows[0] };
+    } } }
+  });
+  const fallback = env.MYPLUS_QUOTA;
+  env.MYPLUS_QUOTA = { getByName(name) {
+    if (name !== 'myplus-owner-references') return fallback.getByName(name);
+    return { fetch: (url, init) => bank.fetch(new Request(url, init)) };
+  } };
+
+  const unauthorized = await worker.fetch(request(undefined, {}, '/api/reference/list'), env);
+  assert.equal(unauthorized.status, 401);
+  const login = await worker.fetch(request(undefined, {
+    Authorization: 'Bearer ' + env.MYPLUS_REFERENCE_TOKEN
+  }, '/api/reference/list'), env);
+  assert.equal(login.status, 200);
+  assert.deepEqual(await login.json(), { entries: [] });
+  const cookie = login.headers.get('Set-Cookie').split(';')[0];
+  assert.match(cookie, /^__Host-myplus-reference=/);
+
+  const body = { id: crypto.randomUUID(), topic: 'ظروف استیل', text: 'نکته اختصاصی فروش مدیر' };
+  const send = (path, body) => worker.fetch(new Request('https://myplus.example/api/reference/' + path, {
+    method: 'POST', headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  }), env);
+
+  assert.equal((await worker.fetch(request(body, {}, '/api/reference/save'), env)).status, 401);
+  const speech = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.endsWith('/transcriptions')) {
+      assert.equal(options.body.get('language'), 'fa');
+      return Response.json({ text: body.text });
+    }
+    assert.match(JSON.parse(options.body).messages[0].content, /نکته اختصاصی فروش مدیر/);
+    return Response.json({ choices: [{ message: { content: 'راهنمای فروش' } }] });
+  });
+
+  assert.deepEqual(await (await send('transcribe', { audio: wav() })).json(), { text: body.text });
+  assert.deepEqual(await (await send('list')).json(), { entries: [] });
+  assert.equal((await send('save', body)).status, 201);
+  assert.equal((await send('save', body)).status, 200);
+  assert.equal((await send('save', { ...body, text: 'متن دیگر' })).status, 409);
+  const { entries } = await (await send('list')).json();
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].text, body.text);
+  const result = await worker.fetch(request({ role: 'seller', text: 'چطور ظروف استیل بفروشم؟', history: [] }), env);
+  assert.equal(result.status, 200);
+  assert.equal(speech.mock.callCount(), 2);
+});

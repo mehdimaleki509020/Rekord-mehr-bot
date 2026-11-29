@@ -4,9 +4,10 @@
 body{background:radial-gradient(ellipse at 8% 2%,#d6e8ff 0,transparent 45%),radial-gradient(ellipse at 95% 20%,#d7f5eb 0,transparent 50%),linear-gradient(155deg,#f0edfa,#f8fbfc 65%,#e0f3f0);color:#173348;min-height:100vh}header{background:transparent;color:#164d53;padding:18px 18px 8px}header b{display:inline-flex;direction:ltr;unicode-bidi:isolate;font-style:italic;font-size:38px;line-height:1.2;letter-spacing:-2px;color:#087d79}header b em{color:#f18e9e}header small{color:#496b77;font-size:12px}main{padding-top:8px}section{background:#ffffffd9;border:1px solid #fff;box-shadow:0 8px 24px #284d6a0c;border-radius:24px;padding:18px}.hero{background:linear-gradient(125deg,#f9ffff,#dbf3ec);color:#18433f}.hero strong{color:#087d79;font-size:30px}.hero .muted{color:#486c68}.hero .bar{background:#cce7e1}.hero .bar i,.bar i{background:linear-gradient(90deg,#17a6a1,#77d9ae)}.notice{font-size:11px;padding:8px 12px;background:#ffffff82;color:#586b7b;border:1px solid #fff}.metric{background:#ffffffbc;border:1px solid white;box-shadow:0 6px 18px #3658750b}.metric strong{color:#173e50}.quick{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:16px 0}.quick button{min-height:105px;border:1px solid white;border-radius:23px;box-shadow:0 6px 16px #34577412;font-weight:bold;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;color:#1b4050}.quick button:nth-child(1){background:linear-gradient(145deg,#f0fff9,#cdeee0)}.quick button:nth-child(2){background:linear-gradient(145deg,#fff9ee,#ffe1d6)}.quick button:nth-child(3){background:linear-gradient(145deg,#f3fcff,#d4e9fb)}.quick button:nth-child(4){background:linear-gradient(145deg,#faf7ff,#e5dcfa)}.quick svg{width:35px;height:35px}.quick button:nth-child(1) svg{color:#168d79}.quick button:nth-child(2) svg{color:#c67450}.quick button:nth-child(3) svg{color:#3684a4}.quick button:nth-child(4) svg{color:#8b68ba}nav{background:#fffffff2;backdrop-filter:blur(16px);border-radius:24px 24px 0 0;box-shadow:0 -6px 24px #214e6b0c}nav button{border:0;background:transparent;color:#526a7c;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:11px}nav button svg{width:23px;height:23px}nav button[aria-pressed=true]{background:#e1f4ed;color:#087e74}.voice{text-align:center;background:linear-gradient(150deg,#e6f5f3,#f4edff,#fff);padding:24px 16px}.orb{margin:18px auto 12px;display:grid;place-items:center;width:104px;height:104px;border-radius:50%;border:6px solid #ffffffc9;background:linear-gradient(140deg,#92edcd,#129f9d 55%,#9b8ada);box-shadow:0 8px 28px #269ca74d;color:#fff}.orb svg{width:43px;height:43px}.orb.recording{background:linear-gradient(145deg,#f9b8b5,#ce526e);animation:pulse 1.3s infinite}@keyframes pulse{50%{box-shadow:0 0 0 12px #de83942b}}audio{display:block;width:100%;margin:12px auto}audio[hidden],button[hidden]{display:none}button:disabled{opacity:.6;cursor:default}textarea{min-height:72px;background:#ffffffb0}#voiceStatus{font-size:13px;color:#456575;min-height:25px}.muted{color:#526c79}@media(prefers-reduced-motion:reduce){.orb.recording{animation:none}}
 [hidden]{display:none!important}.coach-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.voice .coach-actions{justify-content:center}
 .coach-primary{background:#126c64;color:#fff;border-color:#126c64}.pilot-code{display:block;width:100%;max-width:320px;border:1px solid #b6d0c7;border-radius:12px;padding:10px;margin-bottom:8px;direction:ltr}
-.coach-turn{border-bottom:1px solid #dce9e3;padding:12px 0;overflow-wrap:anywhere}.coach-turn:last-child{border-bottom:0}.coach-turn strong{color:#126c64}.coach-turn p:last-child{margin-bottom:0}</style></head><body><header><div><b dir="ltr" aria-label="My Plus">My<em>+</em></b><br><small>نسخه بهتر من</small></div><div><small>نقش نمایشی</small><br><select id="role" aria-label="نقش نمایشی"><option value="seller">فروشنده</option><option value="supervisor">سوپروایزر</option><option value="manager">مدیر کتگوری</option></select></div></header><main><p class="notice">نسخه آزمایشی ۰.۴ · اطلاعات داشبورد نمونه است.</p><div id="view"></div></main><nav id="nav" aria-label="منوی اصلی"></nav><script type="module">
+.coach-turn{border-bottom:1px solid #dce9e3;padding:12px 0;overflow-wrap:anywhere}.coach-turn:last-child{border-bottom:0}.coach-turn strong{color:#126c64}.coach-turn p:last-child{margin-bottom:0}</style></head><body><header><div><b dir="ltr" aria-label="My Plus">My<em>+</em></b><br><small>نسخه بهتر من</small></div><div><small>نقش نمایشی</small><br><select id="role" aria-label="نقش نمایشی"><option value="seller">فروشنده</option><option value="supervisor">سوپروایزر</option><option value="manager">مدیر کتگوری</option></select></div></header><main><p class="notice">نسخه آزمایشی ۰.۵ · اطلاعات داشبورد نمونه است.</p><div id="view"></div></main><nav id="nav" aria-label="منوی اصلی"></nav><script type="module">
 import {sellerBonus,sellerTarget} from './rules.js';
 import {setupCoach} from './coach.js';
+import {setupReferences} from './references.js';
 const fmt=n=>Number(n).toLocaleString('fa-IR',{maximumFractionDigits:2}), money=n=>fmt(n)+' میلیون تومان';
 const roles={seller:{name:'فروشنده نمونه',sold:480,base:800,rank:'۲ از ۶'},supervisor:{name:'سرپرست نمونه',sold:1800,base:3600,rank:'۴ از ۱۲'},manager:{name:'مدیر کتگوری',sold:18200,base:36000,rank:'۱۲ شعبه'}};
 const team=[['فروشنده الف',480],['فروشنده ب',420],['فروشنده ج',350],['فروشنده د',280],['فروشنده هـ',170],['فروشنده و',100]], branches=[['شعبه نمونه ۱',2400],['شعبه نمونه ۲',2100],['شعبه نمونه ۳',1950],['شعبه نمونه ۴',1800],['شعبه نمونه ۵',1600]];
@@ -60,6 +61,40 @@ else if(tab==='coach'){
     </section>
     <section id="messages" role="log" aria-label="گفت‌وگو با مربی" hidden></section>`;
   releaseCoach = setupCoach(view, role);
+}
+else if(tab==='learn' && role==='manager'){
+  view.innerHTML = `<h1>بانک دانش</h1>
+    <section>
+      <form id="referenceLogin" autocomplete="off">
+        <label for="referenceToken">کد اختصاصی بانک دانش</label>
+        <input id="referenceToken" class="pilot-code" type="password" required minlength="32" maxlength="128">
+        <button class="coach-primary">ورود مدیر</button>
+      </form>
+      <div id="referenceEditor" hidden>
+        <h2>ثبت مرجع با صدا</h2>
+        <button id="referenceLogout">خروج از بانک دانش</button>
+        <p class="muted">برای هر ضبط تا ۳۰ ثانیه فرصت داری. با زدن «تبدیل به متن»، صدا به هوشی فرستاده می‌شود. متن را مرور کن و فقط نکته‌هایی را ذخیره کن که قابل استفاده برای فروشندگان پایلوت باشند.</p>
+        <div class="coach-actions">
+          <button id="referenceRecord" class="coach-primary">شروع ضبط</button>
+          <button id="referenceConvert" disabled>تبدیل به متن</button>
+        </div>
+        <audio id="referencePlayer" controls hidden aria-label="پیش‌شنیدن ضبط"></audio>
+        <form id="referenceDraft">
+          <label for="referenceTopic">موضوع مرجع</label>
+          <input id="referenceTopic" type="text" required maxlength="150" placeholder="مثلاً فروش ظروف استیل">
+          <label for="referenceText">متن قابل ویرایش</label>
+          <textarea id="referenceText" required maxlength="1500" rows="5"></textarea>
+          <button id="referenceSave" class="coach-primary">تأیید و ذخیره مرجع</button>
+        </form>
+      </div>
+      <p id="referenceStatus" role="status" aria-live="polite"></p>
+    </section>
+    <section id="referenceList" hidden>
+      <h2>مرجع‌های اخیر</h2>
+      <p id="referenceEmpty">هنوز مرجعی ثبت نشده است.</p>
+      <div id="referenceEntries"></div>
+    </section>`;
+  releaseCoach = setupReferences(view);
 }
 else{view.innerHTML='<h1>'+ (role==='manager'?'بانک دانش':'یادگیری من')+'</h1><section><h2>فضای '+(role==='manager'?'مدیریت دانش':'آموزش تخصصی')+'</h2><p>ساختار پیشنهادی: شناخت کالا، مهارت فروش، سیاست‌های سازمان و تجربیات عملی.</p><p class="muted">محتوا و آزمون‌های تأییدشده در نسخه بعدی اضافه می‌شوند.</p></section>'}}
 document.getElementById('role').onchange=e=>{role=e.target.value;tab='home';render()};render();if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
