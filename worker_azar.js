@@ -443,6 +443,10 @@ async function upload(env, message) {
     "SELECT id,status FROM reports WHERE file_id=? ORDER BY id DESC LIMIT 1"
   ).bind(String(file.file_id)).first();
   if (previous && ["pending", "processing", "done"].includes(previous.status)) {
+    if (previous.status === "pending") {
+      // If the original dispatch failed, allow the same file to restart it.
+      await kickProcessor(env);
+    }
     await send(env, chat, "ℹ️ این فایل قبلاً به‌عنوان گزارش شماره " + previous.id +
       " دریافت شده است. وضعیت: " + previous.status + ". نیازی به بارگذاری دوباره نیست.");
     return;
