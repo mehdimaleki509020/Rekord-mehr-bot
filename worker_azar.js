@@ -810,6 +810,9 @@ async function processor(request, env, url) {
 export default {
   async scheduled(_controller, env) {
     await init(env);
+    // Recover abandoned GitHub jobs without waiting for GitHub's irregular cron.
+    await env.DB.prepare("UPDATE reports SET status='pending',started_at=NULL " +
+      "WHERE status='processing' AND started_at < datetime('now','-30 minutes')").run();
     const result = await kickProcessor(env);
     if (!result.ok && result.reason !== "empty" && result.reason !== "not_configured") {
       console.log("Automatic report retry:", result.reason);
