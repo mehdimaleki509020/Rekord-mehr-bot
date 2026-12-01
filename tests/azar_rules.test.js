@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { sellerTarget, sellerBonus, supervisorBonus } from "../azar_rules.js";
-import { sellerMessage, branchMessage, networkMessage, winnersMessages, withSavedAbanBaseline } from "../worker_azar.js";
+import { sellerMessage, branchMessage, branchBenchmarks, networkMessage, consolidateStoreReports, winnersMessages, withSavedAbanBaseline } from "../worker_azar.js";
 
 test("Azar floor is a bonus CALCULATION baseline rather than an immediate payout", () => {
   assert.equal(sellerTarget(0), 400);
@@ -73,4 +73,58 @@ test("only the CLOSED archived Aban figures determine Azar baselines", () => {
 test("Azar import refuses partial Aban archive", () => {
   assert.throws(()=>withSavedAbanBaseline({sellers:[],stores:[]},[],[]),/قطعی آبان/);
   assert.throws(()=>withSavedAbanBaseline({sellers:[],stores:[]},[],[{store_key:"کرمان",aban_m:100,days_elapsed:24}]),/قطعی آبان/);
+});
+
+
+test("Only e-commerce, Basalam and Tapsi shop are one Online line; Korosh Mall is physical", () => {
+  const stores = [
+    {store:"ایکامرس",store_key:"ایکامرس",azar_m:503.13,days_elapsed:12,report_id:5},
+    {store:"کوروش مال",store_key:"کوروشمال",azar_m:292.54,days_elapsed:12,report_id:5},
+    {store:"باسلام",store_key:"باسلام",azar_m:180.36,days_elapsed:12,report_id:5},
+    {store:"تپسی‌شاپ",store_key:"تپسیشاپ",azar_m:164.37,days_elapsed:12,report_id:5},
+    {store:"ریتیل ستاد",store_key:"ریتیلستاد",azar_m:0,days_elapsed:12,report_id:5},
+    {store:"هاب مرکزی تهران",store_key:"هابمرکزیتهران",azar_m:0,days_elapsed:12,report_id:5},
+  ];
+  const before = JSON.parse(JSON.stringify(stores));
+  const result = consolidateStoreReports(stores);
+  assert.equal(result.length, 2);
+  assert.equal(result.find(x=>x.store==="آنلاین").azar_m.toFixed(2),"847.86");
+  assert.equal(result.find(x=>x.store==="کوروش مال").azar_m,292.54);
+  assert.deepEqual(stores,before,"original financial report rows must remain unchanged");
+  const report = networkMessage(stores);
+  assert.match(report,/آنلاین: ۸۴۷٫۸۶ میلیون تومان/);
+  assert.match(report,/کوروش مال: ۲۹۲٫۵۴ میلیون تومان/);
+  assert.doesNotMatch(report,/ایکامرس|باسلام|تپسی|ریتیل ستاد|هاب مرکزی تهران/);
+  assert.match(report,/کل فروش: ۱٫۱۴ میلیارد تومان/);
+});
+
+test("future report values are dynamically grouped; online display variants do not change totals", () => {
+  const report=networkMessage([
+    {store:"ای‌کامرس",azar_m:750,days_elapsed:20},
+    {store:"باسلام",azar_m:210,days_elapsed:20},
+    {store:"تپسی شاپ",azar_m:190,days_elapsed:20},
+    {store:"کوروش مال",azar_m:400,days_elapsed:20},
+    {store:"ریتیل ستاد",azar_m:50,days_elapsed:20},
+    {store:"هاب مرکزی تهران",azar_m:60,days_elapsed:20},
+  ]);
+  assert.match(report,/آنلاین: ۱٫۱۵ میلیارد تومان/);
+  assert.match(report,/کوروش مال: ۴۰۰ میلیون تومان/);
+  assert.match(report,/کل فروش: ۱٫۵۵ میلیارد تومان/);
+});
+
+test("supervisor benchmark excludes virtual HQ/hub and groups online as one peer; seller bonuses stay untouched", () => {
+  const branches=[
+    {store:"کوروش مال",store_key:"کوروشمال",azar_m:400,days_elapsed:18,report_id:2},
+    {store:"مشهد",store_key:"مشهد",azar_m:500,days_elapsed:18,report_id:2},
+    {store:"ساری",store_key:"ساری",azar_m:600,days_elapsed:18,report_id:2},
+    {store:"اراک",store_key:"اراک",azar_m:700,days_elapsed:18,report_id:2},
+    {store:"ایکامرس",store_key:"ایکامرس",azar_m:800,days_elapsed:18,report_id:2},
+    {store:"باسلام",store_key:"باسلام",azar_m:200,days_elapsed:18,report_id:2},
+    {store:"تپسی شاپ",store_key:"تپسیشاپ",azar_m:100,days_elapsed:18,report_id:2},
+    {store:"ریتیل ستاد",store_key:"ریتیلستاد",azar_m:0,days_elapsed:18,report_id:2},
+    {store:"هاب مرکزی تهران",store_key:"هابمرکزیتهران",azar_m:0,days_elapsed:18,report_id:2},
+  ];
+  const lines=branchBenchmarks(branches[0], branches, []);
+  assert.match(lines.join("\n"),/5 شعبه دارای گزارش/);
+  assert.match(lines.join("\n"),/رتبه: 5 از 5/);
 });

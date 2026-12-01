@@ -152,7 +152,7 @@ export function sellerMessage(person) {
 }
 
 export function branchBenchmarks(branch, branches, people) {
-  const cohort=branches.filter(b=>b.report_id===branch.report_id&&Number(b.days_elapsed)===Number(branch.days_elapsed)&&Number(b.days_elapsed)>0&&Number.isFinite(Number(b.azar_m)));
+  const cohort=consolidateStoreReports(branches).filter(b=>b.report_id===branch.report_id&&Number(b.days_elapsed)===Number(branch.days_elapsed)&&Number(b.days_elapsed)>0&&Number.isFinite(Number(b.azar_m)));
   const lines=[];
   if(cohort.length>=5&&cohort.some(b=>b.store_key===branch.store_key)){
     const values=cohort.map(b=>Number(b.azar_m)), own=Number(branch.azar_m), max=Math.max(...values);
@@ -185,9 +185,43 @@ export function branchMessage(branch, people, branches=[]) {
   return lines.join("\n");
 }
 
+// Report-only store grouping. Do NOT mutate underlying sales, user links,
+// supervisor identities or incentive payout calculations.
+const ONLINE_CHANNEL_KEYS = new Set([key("ایکامرس"), key("باسلام"), key("تپسی شاپ")]);
+const HIDDEN_REPORT_KEYS = new Set([key("ریتیل ستاد"), key("هاب مرکزی تهران")]);
+
+export function consolidateStoreReports(branches) {
+  const results = [];
+  let online = null;
+  for (const original of branches) {
+    const storeKey = key(original.store);
+    if (HIDDEN_REPORT_KEYS.has(storeKey)) continue;
+    if (ONLINE_CHANNEL_KEYS.has(storeKey)) {
+      if (!online) {
+        online = {
+          ...original,
+          store: "آنلاین",
+          store_key: key("آنلاین"),
+          azar_m: 0,
+          // Useful for branch comparison views; it remains a VIRTUAL group.
+          aban_m: 0,
+        };
+        results.push(online);
+      }
+      online.azar_m += Number(original.azar_m || 0);
+      online.aban_m += Number(original.aban_m || 0);
+      online.days_elapsed = Math.max(Number(online.days_elapsed || 0), Number(original.days_elapsed || 0));
+      continue;
+    }
+    results.push({ ...original });
+  }
+  return results;
+}
+
 export function networkMessage(branches) {
-  if (!branches.length) return "⏳ هنوز گزارشی برای شبکه بارگذاری نشده است.";
-  const sorted = [...branches].sort((a, b) =>
+  const visible = consolidateStoreReports(branches);
+  if (!visible.length) return "⏳ هنوز گزارشی برای شبکه بارگذاری نشده است.";
+  const sorted = visible.sort((a, b) =>
     Number(b.azar_m || 0) - Number(a.azar_m || 0) ||
     String(a.store).localeCompare(String(b.store), "fa"));
   const total = sorted.reduce((sum, store) => sum + Number(store.azar_m || 0), 0);
