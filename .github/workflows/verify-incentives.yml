@@ -22,3 +22,7 @@ jobs:
         run: npm run check
       - name: Python sales processor tests
         run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Check Cloudflare Worker bundle and cron configuration
+        run: |
+          npm ci
+          npx wrangler deploy --dry-run --outdir /tmp/rekord-processor-dryrun
