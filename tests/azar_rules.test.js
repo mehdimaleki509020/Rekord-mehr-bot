@@ -125,6 +125,6 @@ test("supervisor benchmark excludes virtual HQ/hub and groups online as one peer
     {store:"هاب مرکزی تهران",store_key:"هابمرکزیتهران",azar_m:0,days_elapsed:18,report_id:2},
   ];
   const lines=branchBenchmarks(branches[0], branches, []);
-  assert.match(lines.join("\n"),/۵ شعبه دارای گزارش/);
-  assert.match(lines.join("\n"),/رتبه: ۵ از ۵/);
+  assert.match(lines.join("\n"),/5 شعبه دارای گزارش/);
+  assert.match(lines.join("\n"),/رتبه: 5 از 5/);
 });
