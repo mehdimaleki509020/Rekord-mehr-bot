@@ -85,6 +85,37 @@ export async function dispatchProcessor(env, requestFetch = fetch) {
   }
 }
 
+// Start the GitHub XLSB processor when a report is uploaded.
+// A Cloudflare cron retry runs independently of GitHub's unreliable cron.
+// The D1 lease avoids duplicate workflow launches for the same report.
+export async function kickProcessor(env, requestFetch = fetch, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const report = await env.DB.prepare(
+    "SELECT id FROM reports WHERE status='pending' ORDER BY id DESC LIMIT 1"
+  ).first();
+  if (!report) return { ok: false, reason: "empty" };
+  if (!String(env.GITHUB_ACTIONS_TOKEN || "").trim()) {
+    return { ok: false, reason: "not_configured", report_id: report.id };
+  }
+  const claim = await env.DB.prepare(
+    "INSERT INTO processor_dispatch_state(id,report_id,requested_at) VALUES(1,?,?) " +
+    "ON CONFLICT(id) DO UPDATE SET report_id=excluded.report_id,requested_at=excluded.requested_at " +
+    "WHERE processor_dispatch_state.report_id<>excluded.report_id " +
+    "OR processor_dispatch_state.requested_at<=excluded.requested_at-180"
+  ).bind(Number(report.id), nowSeconds).run();
+  if (!Number(claim.meta?.changes || 0)) {
+    return { ok: true, reason: "already_requested", report_id: report.id };
+  }
+  const result = await dispatchProcessor(env, requestFetch);
+  if (!result.ok) {
+    // Clear only OUR failed request, not the lease of a newer upload.
+    await env.DB.prepare(
+      "DELETE FROM processor_dispatch_state WHERE id=1 AND report_id=? AND requested_at=?"
+    ).bind(Number(report.id), nowSeconds).run();
+    return { ...result, report_id: report.id };
+  }
+  return { ok: true, reason: "dispatched", report_id: report.id };
+}
+
 async function init(env) {
   if (initialized) return;
   if (!env.DB) throw Error("D1 binding DB is missing");
@@ -98,6 +129,7 @@ async function init(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS links(user_id TEXT PRIMARY KEY,seller_key TEXT,linked_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY AUTOINCREMENT,file_id TEXT,file_name TEXT,file_size INTEGER,file_path TEXT,uploader_user_id TEXT,uploader_chat_id TEXT,status TEXT DEFAULT 'pending',created_at TEXT DEFAULT CURRENT_TIMESTAMP,started_at TEXT,processed_at TEXT,matched_sellers INTEGER,sales_m REAL,note TEXT)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS reports_status ON reports(status,id)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS processor_dispatch_state(id INTEGER PRIMARY KEY CHECK(id=1),report_id INTEGER NOT NULL,requested_at INTEGER NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS admins(user_id TEXT PRIMARY KEY,first_name TEXT,username TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS supervisors(user_id TEXT PRIMARY KEY,store TEXT,store_key TEXT,display_name TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS bot_migrations(id TEXT PRIMARY KEY,applied_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
@@ -407,16 +439,29 @@ async function upload(env, message) {
     await send(env, chat, "حجم فایل باید کمتر از ۲۰ مگابایت باشد.");
     return;
   }
+  const previous = await env.DB.prepare(
+    "SELECT id,status FROM reports WHERE file_id=? ORDER BY id DESC LIMIT 1"
+  ).bind(String(file.file_id)).first();
+  if (previous && ["pending", "processing", "done"].includes(previous.status)) {
+    await send(env, chat, "ℹ️ این فایل قبلاً به‌عنوان گزارش شماره " + previous.id +
+      " دریافت شده است. وضعیت: " + previous.status + ". نیازی به بارگذاری دوباره نیست.");
+    return;
+  }
   const result = await bale(env, "getFile", { file_id: file.file_id });
   if (!result?.result?.file_path) throw Error("Bale getFile returned no file_path");
   const row = await env.DB.prepare("INSERT INTO reports(file_id,file_name,file_size,file_path,uploader_user_id,uploader_chat_id,status) VALUES(?,?,?,?,?,?,'pending')")
     .bind(String(file.file_id), name, Number(file.file_size || 0), result.result.file_path,
       String(message.from?.id || ""), String(chat)).run();
-  const dispatch = await dispatchProcessor(env);
+  // This requests processing automatically on every new upload.
+  const dispatch = await kickProcessor(env);
+  const messageStatus = dispatch.ok ?
+    dispatch.reason === "already_requested" ? "🔄 درخواست پردازش خودکار قبلاً ارسال شده است." :
+      "🚀 درخواست پردازش خودکار به GitHub ارسال شد." :
+    dispatch.reason === "not_configured" ?
+      "⚠️ گزارش در صف محفوظ است؛ برای شروع خودکار Secret با نام GITHUB_ACTIONS_TOKEN را در Cloudflare تنظیم کنید." :
+      "⚠️ اتصال پردازش خودکار پاسخ نداد؛ گزارش محفوظ است و Cloudflare دوباره تلاش می‌کند.";
   await send(env, chat, "✅ گزارش دریافت شد. شماره: " + row.meta?.last_row_id +
-    (dispatch.ok ? "\n🚀 دستور پردازش فوری ارسال شد." :
-      "\n⏳ در صف پردازش قرار گرفت؛ اجرای فوری " +
-      (dispatch.reason === "not_configured" ? "هنوز فعال نشده است." : "ناموفق بود و زمان‌بندی پشتیبان فعال است.")));
+    "\n" + messageStatus);
 }
 
 async function hook(request, env) {
@@ -441,7 +486,7 @@ async function hook(request, env) {
     /^ثبت[ ‌-]?نام\s+/u.test(text) || text === "تیم من" ||
     text === "وضعیت شعبه" || text.startsWith("وضعیت شعبه ") ||
     text === "شبکه" || text === "برندگان" || text === "برندگان آذر" ||
-    text === "آخرین گزارش" || text === "پردازش فوری";
+    text === "آخرین گزارش" || text === "پردازش فوری" || text === "وضعیت پردازش";
   if (privateCommands && message.chat?.type !== "private") {
     await send(env, chat, "🔒 برای حفظ محرمانگی اطلاعات، این دستور را در گفت‌وگوی خصوصی ربات ارسال کنید.");
     return new Response("OK");
@@ -453,6 +498,7 @@ async function hook(request, env) {
       "• برای فروش کل و رتبه شعب: شبکه",
       "• برای جزئیات یک شعبه: فقط نام فروشگاه را بنویسید",
       "• فروشندگان مشمول پاداش: برندگان آذر",
+      "• گزارش وضعیت اتصال و صف: وضعیت پردازش",
       "• برای اجرای دستی صف: پردازش فوری",
       "• آخرین گزارش",
       "• ارسال فایل تجمعی SalesReport.xlsb تا روز گزارش (شامل آذر) در گفت‌وگوی خصوصی",
@@ -494,6 +540,23 @@ async function hook(request, env) {
     else for (const page of await winnersStatus(env)) await send(env, chat, page);
     return new Response("OK");
   }
+  if (text === "وضعیت پردازش") {
+    if (!isAdmin || message.chat?.type !== "private") {
+      await send(env, chat, "⛔ این گزارش فقط در گفت‌وگوی خصوصی مدیر طرح قابل مشاهده است.");
+    } else {
+      const last = await env.DB.prepare("SELECT id,status,created_at,processed_at,note FROM reports ORDER BY id DESC LIMIT 1").first();
+      const queue = await env.DB.prepare("SELECT COUNT(*) AS n FROM reports WHERE status='pending'").first();
+      await send(env, chat, [
+        "🔧 وضعیت پردازش خودکار گزارش‌های غیربرقی",
+        "اتصال فوری GitHub: " + (String(env.GITHUB_ACTIONS_TOKEN || "").trim() ? "✅ تنظیم شده" : "❌ تنظیم نشده"),
+        "گزارش‌های در صف: " + Number(queue?.n || 0).toLocaleString("fa-IR"),
+        last ? "آخرین گزارش: #" + last.id + " | " + last.status : "هنوز گزارشی دریافت نشده است.",
+        last?.processed_at ? "زمان پایان: " + last.processed_at + " (UTC)" : "",
+        last?.status === "error" ? "علت خطا: " + String(last.note || "").slice(0, 250) : "",
+      ].filter(Boolean).join("\n"));
+    }
+    return new Response("OK");
+  }
   if (text === "پردازش فوری") {
     if (!isAdmin) await send(env, chat, "⛔ مخصوص مدیر طرح است.");
     else if (message.chat?.type !== "private") await send(env, chat,
@@ -502,12 +565,14 @@ async function hook(request, env) {
       const pending = await env.DB.prepare("SELECT id FROM reports WHERE status='pending' ORDER BY id LIMIT 1").first();
       if (!pending) await send(env, chat, "✅ در حال حاضر گزارشی در صف نیست.");
       else {
-        const result = await dispatchProcessor(env);
+        const result = await kickProcessor(env);
         await send(env, chat, result.ok ?
-          "🚀 درخواست پردازش گزارش شماره " + pending.id + " ارسال شد." :
+          result.reason === "already_requested" ?
+            "🔄 پردازش گزارش شماره " + pending.id + " قبلاً درخواست شده است." :
+            "🚀 درخواست پردازش گزارش شماره " + pending.id + " به GitHub ارسال شد." :
           result.reason === "not_configured" ?
-            "⏳ اجرای فوری هنوز فعال نشده است؛ توکن GitHub باید به تنظیمات ربات اضافه شود." :
-            "⚠️ اجرای فوری موفق نشد؛ گزارش همچنان در صف و منتظر زمان‌بندی پشتیبان است.");
+            "⚠️ اتصال فوری فعال نیست: Secret با نام GITHUB_ACTIONS_TOKEN را در Cloudflare ثبت کنید." :
+            "⚠️ GitHub فعلاً درخواست را نپذیرفت؛ بررسی مجدد خودکار فعال است.");
       }
     }
     return new Response("OK");
@@ -665,10 +730,14 @@ async function processor(request, env, url) {
   if (!(await authorize(request))) return json({ ok: false, error: "unauthorized" }, 401);
   if (request.method === "GET" && url.pathname === "/processor/pending") {
     await env.DB.prepare("UPDATE reports SET status='pending',started_at=NULL WHERE status='processing' AND started_at < datetime('now','-30 minutes')").run();
-    const report = await env.DB.prepare("SELECT id,file_name,file_size FROM reports WHERE status='pending' ORDER BY id LIMIT 1").first();
-    if (!report) return json({ ok: true, job: null });
-    await env.DB.prepare("UPDATE reports SET status='processing',started_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'").bind(report.id).run();
-    return json({ ok: true, job: report });
+    // Atomically claim the most recent cumulative report.
+    const claimed = await env.DB.prepare(
+      "UPDATE reports SET status='processing',started_at=CURRENT_TIMESTAMP " +
+      "WHERE id=(SELECT id FROM reports WHERE status='pending' ORDER BY id DESC LIMIT 1) " +
+      "AND status='pending' RETURNING id,file_name,file_size"
+    ).all();
+    const report = (claimed.results || [])[0];
+    return json({ ok: true, job: report || null });
   }
   let match = url.pathname.match(/^\/processor\/jobs\/(\d+)\/file$/);
   if (request.method === "GET" && match) {
@@ -691,6 +760,15 @@ async function processor(request, env, url) {
         Number(data.days_elapsed || 0) > 30) {
       return json({ error: "invalid_azar_snapshot" }, 422);
     }
+    const later = await env.DB.prepare(
+      "SELECT id FROM reports WHERE status='done' AND id>? LIMIT 1"
+    ).bind(reportId).first();
+    if (later) {
+      await env.DB.prepare("UPDATE reports SET status='superseded', " +
+        "processed_at=CURRENT_TIMESTAMP,note='Newer report already saved',file_path=NULL WHERE id=?")
+        .bind(reportId).run();
+      return json({ ok: true, superseded: true });
+    }
     const last = await env.DB.prepare("SELECT MAX(days_elapsed) AS day FROM azar_stores").first();
     if (Number(last?.day || 0) > Number(data.days_elapsed || 0)) {
       return json({ error: "report_is_older_than_current_snapshot" }, 409);
@@ -700,7 +778,12 @@ async function processor(request, env, url) {
       env.DB.prepare("SELECT * FROM aban_stores").all(),
     ]);
     data = withSavedAbanBaseline(data, peopleResult.results || [], storeResult.results || []);
-    await env.DB.batch(statementsForSnapshot(env, data, reportId));
+    await env.DB.batch([
+      ...statementsForSnapshot(env, data, reportId),
+      env.DB.prepare("UPDATE reports SET status='superseded',processed_at=CURRENT_TIMESTAMP, " +
+        "note='Replaced by newer complete Azar report',file_path=NULL " +
+        "WHERE status='pending' AND id<?").bind(reportId),
+    ]);
     await send(env, report.uploader_chat_id, [
       "✅ گزارش آذر پردازش و جایگزین شد.",
       "فروش تا روز " + data.days_elapsed + " آذر: " + money(data.sales_m),
@@ -721,6 +804,13 @@ async function processor(request, env, url) {
 }
 
 export default {
+  async scheduled(_controller, env) {
+    await init(env);
+    const result = await kickProcessor(env);
+    if (!result.ok && result.reason !== "empty" && result.reason !== "not_configured") {
+      console.log("Automatic report retry:", result.reason);
+    }
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
