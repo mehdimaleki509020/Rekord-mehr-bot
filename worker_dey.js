@@ -1,4 +1,4 @@
-import { sellerTarget, sellerBonus, supervisorBonus } from "./dey_rules.js";
+import { sellerBonus, supervisorBonus } from "./dey_rules.js";
 import { freezeAutumn, applyAutumn, signature } from "./dey_baseline.js";
 
 const REPO = "mehdimaleki509020/Rekord-mehr-bot";
@@ -341,7 +341,11 @@ async function networkStatus(env) {
   const sellerTotal=people.reduce((a,p)=>a+sellerBonus(p.target_m,p.dey_m),0);
   const supTotal=branches.filter(b=>supervisorKeys.has(b.store_key)).reduce((a,b)=>a+supervisorBonus(b.target_m,b.dey_m),0);
   const total=sellerTotal+supTotal;
-  return networkMessage(branches)+"\n\nپاداش فروشندگان: "+money(sellerTotal)+"\nپاداش سوپروایزرها: "+money(supTotal)+"\nجمع پاداش موقت: "+money(total)+"\nمصرف بودجه ۵۰۰ میلیونی: "+(total/5).toLocaleString("fa-IR",{maximumFractionDigits:1})+"٪";
+  const day=Math.max(0,...branches.map(b=>Number(b.days_elapsed)||0));
+  const forecast=day>0?people.reduce((a,p)=>a+sellerBonus(p.target_m,p.dey_m*30/day),0)+branches.filter(b=>supervisorKeys.has(b.store_key)).reduce((a,b)=>a+supervisorBonus(b.target_m,b.dey_m*30/day),0):0;
+  const qualified=people.filter(p=>sellerBonus(p.target_m,p.dey_m)>0).length;
+  const qualifiedSup=branches.filter(b=>supervisorKeys.has(b.store_key)&&supervisorBonus(b.target_m,b.dey_m)>0).length;
+  return networkMessage(branches)+"\n\nپاداش فروشندگان: "+money(sellerTotal)+"\nپاداش سوپروایزرها: "+money(supTotal)+"\nجمع پاداش موقت: "+money(total)+"\nمصرف بودجه ۵۰۰ میلیونی: "+(total/5).toLocaleString("fa-IR",{maximumFractionDigits:1})+"٪"+"\nمشمولان: "+qualified+" فروشنده | "+qualifiedSup+" سوپروایزر"+(day>0?"\nبرآورد خطی پاداش پایان ماه: "+money(forecast):"")+(total>500?"\n⚠️ پاداش محاسبه‌شده از بودجه عبور کرده؛ تأیید مدیر لازم است.":"");
 }
 
 async function winnersStatus(env) {
