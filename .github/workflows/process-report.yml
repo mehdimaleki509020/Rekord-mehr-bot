@@ -1,11 +1,6 @@
 name: Process Bale sales reports
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - processor_azar.py
-      - .github/workflows/process-report.yml
   schedule:
     # Avoid the crowded exact hour boundary; GitHub can delay scheduled jobs.
     - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
@@ -97,7 +92,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python processor_azar.py SalesReport.xlsb --output result.json
+          python processor_dey.py SalesReport.xlsb --output result.json
           test -s result.json
 
       - name: Save processed result
@@ -132,3 +127,4 @@ jobs:
             -H "Content-Type: application/json" \
             --data-binary @error.json \
             "${WORKER_URL%/}/processor/jobs/${{ steps.claim.outputs.job_id }}/error" || true
+
