@@ -1,0 +1,205 @@
+const cookieName = "__Secure-myplus-operations";
+const sessionSeconds = 30 * 24 * 60 * 60;
+const uploadLimit = 20 * 1024 * 1024;
+const codePattern = /^[a-f0-9]{32}$/;
+const reportPrefix = "myplus/";
+
+function hex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function digest(bytes) {
+  return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
+}
+
+const hash = value => digest(new TextEncoder().encode(value));
+const randomCode = () => hex(crypto.getRandomValues(new Uint8Array(16)));
+const now = () => Math.floor(Date.now() / 1000);
+
+function cookie(value, age) {
+  return cookieName + "=" + value + "; Path=/myplus/api/; Max-Age=" + age +
+    "; Secure; HttpOnly; SameSite=Strict";
+}
+
+function json(data, status = 200, sessionCookie) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+  if (sessionCookie) headers["Set-Cookie"] = sessionCookie;
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+export async function initializeMyPlus(db) {
+  await db.batch([
+    db.prepare("CREATE TABLE IF NOT EXISTS myplus_accounts(user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS myplus_sessions(session_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL)"),
+    db.prepare("CREATE INDEX IF NOT EXISTS myplus_sessions_user ON myplus_sessions(user_id)"),
+    db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS myplus_active_upload ON reports(file_id) WHERE file_id LIKE 'myplus:%' AND status IN ('pending','processing','done')"),
+  ]);
+}
+
+export async function issueMyPlusCode(db, userId) {
+  const code = randomCode();
+  await db.batch([
+    db.prepare("INSERT INTO myplus_accounts(user_id,code_hash) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash")
+      .bind(userId, await hash(code)),
+    db.prepare("DELETE FROM myplus_sessions WHERE user_id=?").bind(userId),
+  ]);
+  return code;
+}
+
+async function readBody(request, limit) {
+  if (!request.body || Number(request.headers.get("content-length")) > limit) return null;
+  const reader = request.body.getReader();
+  const chunks = [];
+  let length = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return new Blob(chunks);
+      length += value.byteLength;
+      if (length > limit) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function login(db, request) {
+  const body = await readBody(request, 256);
+  if (!body) return json({ error: "invalid_code" }, 400);
+  const input = JSON.parse(await body.text());
+  const code = typeof input?.code === "string" ? input.code.trim().toLowerCase() : "";
+  if (!codePattern.test(code)) return json({ error: "invalid_code" }, 401);
+  const session = randomCode();
+  const result = await db.prepare(
+    "INSERT INTO myplus_sessions(session_hash,user_id,expires) SELECT ?,user_id,? FROM myplus_accounts WHERE code_hash=?"
+  ).bind(await hash(session), now() + sessionSeconds, await hash(code)).run();
+  if (!result.meta.changes) return json({ error: "invalid_code" }, 401);
+  await db.prepare("DELETE FROM myplus_sessions WHERE expires<=?").bind(now()).run();
+  return json({ ok: true }, 200, cookie(session, sessionSeconds));
+}
+
+async function upload(env, request, userId, kick) {
+  if (!env.MYPLUS_REPORTS) return json({ error: "uploads_unavailable" }, 503);
+  const filename = new URL(request.url).searchParams.get("filename") || "";
+  if (filename.length > 200 || !/^[^/\\\u0000-\u001f]+\.xlsb$/i.test(filename)) {
+    return json({ error: "invalid_file" }, 400);
+  }
+  if (!request.body) return json({ error: "invalid_file" }, 400);
+  const body = await readBody(request, uploadLimit);
+  if (!body) return json({ error: "file_too_large" }, 413);
+  const size = body.size;
+  const bytes = await body.arrayBuffer();
+  const header = new Uint8Array(bytes, 0, Math.min(4, size));
+  if (header.join(",") !== "80,75,3,4") return json({ error: "invalid_file" }, 400);
+
+  const id = "myplus:" + await digest(bytes);
+  const existing = () => env.DB.prepare(
+    "SELECT id,status FROM reports WHERE file_id=? AND status IN ('pending','processing','done') LIMIT 1"
+  ).bind(id).first();
+  const previous = await existing();
+  if (previous) {
+    if (previous.status === "pending") await kick(env);
+    return json({ ...previous, duplicate: true });
+  }
+  const path = reportPrefix + crypto.randomUUID();
+  await env.MYPLUS_REPORTS.put(path, bytes);
+  let row;
+  try {
+    row = await env.DB.prepare(
+      "INSERT INTO reports(file_id,file_name,file_size,file_path,uploader_user_id,uploader_chat_id,status) VALUES(?,?,?,?,?,NULL,'pending') RETURNING id,status"
+    ).bind(id, filename, size, path, userId).first();
+  } catch (error) {
+    const duplicate = await existing();
+    await removeMyPlusFile(env, path);
+    if (!duplicate) throw error;
+    if (duplicate.status === "pending") await kick(env);
+    return json({ ...duplicate, duplicate: true });
+  }
+  await kick(env);
+  return json(row, 202);
+}
+
+export async function getMyPlusFile(env, path) {
+  if (!path.startsWith(reportPrefix)) return undefined;
+  const file = await env.MYPLUS_REPORTS?.get(path);
+  return file ? new Response(file.body, { headers: { "Content-Type": "application/octet-stream" } }) :
+    json({ error: "not_found" }, 404);
+}
+
+export async function removeMyPlusFile(env, path) {
+  if (path?.startsWith(reportPrefix) && env.MYPLUS_REPORTS) {
+    await env.MYPLUS_REPORTS.delete(path).catch(() => {});
+  }
+}
+
+export async function serveMyPlus(request, env, operations) {
+  const url = new URL(request.url);
+  const route = url.pathname.slice("/myplus/api/".length);
+  if (request.method !== "GET" && (request.method !== "POST" ||
+      request.headers.get("Origin") !== url.origin)) return json({ error: "forbidden" }, 403);
+
+  const db = env.DB;
+  if (route === "login" && request.method === "POST") {
+    try { return await login(db, request); }
+    catch (error) {
+      if (error instanceof SyntaxError) return json({ error: "invalid_code" }, 400);
+      throw error;
+    }
+  }
+  const session = request.headers.get("Cookie")?.split(";").map(value => value.trim())
+    .find(value => value.startsWith(cookieName + "="))?.slice(cookieName.length + 1);
+  if (!codePattern.test(session ?? "")) return json({ error: "unauthenticated" }, 401);
+  const sessionHash = await hash(session);
+  const account = await db.prepare(
+    "SELECT user_id FROM myplus_sessions WHERE session_hash=? AND expires>?"
+  ).bind(sessionHash, now()).first();
+  if (!account) return json({ error: "unauthenticated" }, 401);
+  if (route === "logout" && request.method === "POST") {
+    await db.prepare("DELETE FROM myplus_sessions WHERE session_hash=?").bind(sessionHash).run();
+    return json({ ok: true }, 200, cookie("", 0));
+  }
+  const userId = account.user_id;
+  const identity = await operations.identity(env, userId);
+  if (!identity) return json({ error: "forbidden" }, 403);
+  if (route === "me" && request.method === "GET") {
+    const { role, report } = identity;
+    return json({ role, report });
+  }
+  if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
+  if (route === "network" && request.method === "GET") return json({ report: await operations.network(env) });
+  if (route === "winners" && request.method === "GET") {
+    return json({ report: (await operations.winners(env)).join("\n\n") });
+  }
+  if (route === "branch" && request.method === "GET") {
+    const name = url.searchParams.get("name");
+    return name && name.length <= 120 ? json({ report: await operations.branch(env, name) }) :
+      json({ error: "invalid_branch" }, 400);
+  }
+  if (route === "reports" && request.method === "GET") {
+    const [latest, queue] = await db.batch([
+      db.prepare("SELECT id,file_name,status,created_at,processed_at,matched_sellers FROM reports ORDER BY id DESC LIMIT 10"),
+      db.prepare("SELECT COUNT(*) AS count FROM reports WHERE status='pending'"),
+    ]);
+    return json({ reports: latest.results, pending: queue.results[0].count });
+  }
+  if (route === "reports" && request.method === "POST") return upload(env, request, userId, operations.kick);
+  if (route === "process" && request.method === "POST") return json(await operations.kick(env));
+  if (route === "replace-supervisor" && request.method === "POST") {
+    const body = await readBody(request, 2048);
+    if (!body) return json({ error: "invalid_input" }, 400);
+    let command;
+    try { command = JSON.parse(await body.text())?.command; }
+    catch (error) {
+      if (error instanceof SyntaxError) return json({ error: "invalid_input" }, 400);
+      throw error;
+    }
+    if (typeof command !== "string" || command.length > 300) return json({ error: "invalid_input" }, 400);
+    const report = await operations.replace(env, userId, command);
+    return report === null ? json({ error: "invalid_input" }, 400) : json({ report });
+  }
+  return json({ error: "not_found" }, 404);
+}

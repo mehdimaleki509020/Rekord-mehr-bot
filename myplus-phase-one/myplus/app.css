@@ -1,0 +1,30 @@
+:root {
+  font-family: Tahoma, system-ui, sans-serif;
+  color: #172f2b;
+  background: #e9f4f0;
+  line-height: 1.7;
+  font-size: 16px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+main { width: min(100% - 2rem, 42rem); margin: 1.5rem auto 3rem; }
+header { display: flex; align-items: center; gap: .75rem; font-weight: bold; }
+header button { margin-inline-start: auto; }
+.mark { padding: .3rem .55rem; background: #19584a; color: white; border-radius: .65rem; }
+section { padding: clamp(1rem, 5vw, 2rem); background: white; border-radius: 1.25rem; }
+h1 { margin-top: 0; font-size: 1.55rem; }
+h2 { font-size: 1.15rem; margin-block: 1.75rem .5rem; }
+form { display: grid; gap: .55rem; margin-block: 1rem; }
+input, button { font: inherit; border-radius: .65rem; padding: .5rem .75rem; }
+input { border: 1px solid #9dbbb4; min-width: 0; width: 100%; }
+button { border: 1px solid #19584a; color: white; background: #19584a; cursor: pointer; }
+button:disabled { opacity: .6; cursor: wait; }
+:focus-visible { outline: 3px solid #247a66; outline-offset: 3px; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+pre, .metric {
+  font: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: #edf6f3; padding: .7rem 1rem; border-radius: .7rem;
+}
+.metric { margin-block: .6rem; font-weight: bold; }
+#notice { min-height: 1.7em; }
+#reports { padding-inline-start: 1.2rem; }

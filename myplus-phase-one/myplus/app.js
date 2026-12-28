@@ -1,0 +1,143 @@
+const byId = id => document.getElementById(id);
+const notice = byId("notice");
+const roles = { seller: "وضعیت من", supervisor: "تیم من", manager: "مدیریت طرح" };
+const errors = {
+  unauthenticated: "لطفاً دوباره وارد شوید.",
+  invalid_code: "کد ورود معتبر نیست.",
+  forbidden: "دسترسی این حساب به این بخش مجاز نیست.",
+  invalid_file: "فایل فروش معتبر با پسوند XLSB انتخاب کنید.",
+  file_too_large: "حجم فایل باید حداکثر ۲۰ مگابایت باشد.",
+  uploads_unavailable: "بارگذاری فایل در این محیط فعال نیست.",
+};
+const statusLabels = {
+  pending: "در صف", processing: "در حال پردازش", done: "پردازش‌شده",
+  error: "خطا", superseded: "جایگزین‌شده",
+};
+const format = new Intl.NumberFormat("fa-IR");
+let confirmation;
+
+function logoutView() {
+  byId("manager").hidden = true;
+  byId("account").hidden = true;
+  byId("logout").hidden = true;
+  byId("login").hidden = false;
+  byId("personal").replaceChildren();
+  byId("reports").replaceChildren();
+  byId("pending").textContent = "";
+  byId("report").textContent = "";
+  byId("report").hidden = true;
+  byId("supervisor-result").textContent = "";
+  byId("supervisor-result").hidden = true;
+  byId("confirm-supervisor").hidden = true;
+  confirmation = null;
+}
+
+async function api(endpoint, options) {
+  const response = await fetch("./api/" + endpoint, { cache: "no-store", ...options });
+  const result = await response.json();
+  if (!response.ok) {
+    if (result.error === "unauthenticated") logoutView();
+    throw new Error(errors[result.error] || "درخواست انجام نشد. دوباره تلاش کنید.");
+  }
+  return result;
+}
+
+const post = (endpoint, data) => api(endpoint, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(data ?? {}),
+});
+
+async function loadReports() {
+  const { reports, pending } = await api("reports");
+  byId("pending").textContent = "فایل‌های در صف: " + format.format(pending);
+  byId("reports").replaceChildren(...reports.map(report => {
+    const item = document.createElement("li");
+    item.textContent = "#" + format.format(report.id) + " · " + report.file_name +
+      " · " + (statusLabels[report.status] || "نامشخص") +
+      (report.matched_sellers == null ? "" : " · " + format.format(report.matched_sellers) + " فروشنده");
+    return item;
+  }));
+}
+
+async function loadAccount() {
+  const { role, report } = await api("me");
+  byId("login").hidden = true;
+  byId("account").hidden = false;
+  byId("logout").hidden = false;
+  byId("title").textContent = roles[role];
+  byId("manager").hidden = role !== "manager";
+  if (role === "manager") return loadReports();
+  const values = role === "seller" ? report.split("\n") : [report];
+  byId("personal").replaceChildren(...values.map(value => {
+    const item = document.createElement(role === "seller" ? "p" : "pre");
+    item.className = "metric";
+    item.textContent = value;
+    return item;
+  }));
+}
+
+function action(element, event, work) {
+  element.addEventListener(event, async e => {
+    e.preventDefault();
+    const button = event === "submit" ? e.submitter || element.querySelector("button") : element;
+    button.disabled = true;
+    notice.textContent = "";
+    try { await work(); }
+    catch (error) { notice.textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+}
+
+function showReport(id, report) {
+  byId(id).textContent = report;
+  byId(id).hidden = false;
+}
+
+action(byId("login-form"), "submit", async () => {
+  await post("login", { code: byId("code").value });
+  byId("login-form").reset();
+  await loadAccount();
+});
+action(byId("logout"), "click", async () => { await post("logout"); logoutView(); });
+for (const button of document.querySelectorAll("[data-report]")) {
+  action(button, "click", async () => showReport("report", (await api(button.dataset.report)).report));
+}
+action(byId("branch-form"), "submit", async () => {
+  showReport("report", (await api("branch?name=" + encodeURIComponent(byId("branch").value.trim()))).report);
+});
+action(byId("upload-form"), "submit", async () => {
+  const file = byId("file").files[0];
+  const receipt = await api("reports?filename=" + encodeURIComponent(file.name), { method: "POST", body: file });
+  byId("upload-form").reset();
+  notice.textContent = (receipt.duplicate ? "این فایل قبلاً دریافت شده. گزارش " : "فایل دریافت شد. گزارش ") +
+    format.format(receipt.id);
+  await loadReports();
+});
+action(byId("refresh-reports"), "click", loadReports);
+action(byId("process"), "click", async () => {
+  const result = await post("process");
+  notice.textContent = result.ok ? "درخواست پردازش ثبت شد." :
+    result.reason === "empty" ? "فایلی در صف نیست." : "درخواست فوری ارسال نشد. فایل در صف محفوظ است.";
+  await loadReports();
+});
+action(byId("supervisor-form"), "submit", async () => {
+  confirmation = null;
+  byId("confirm-supervisor").hidden = true;
+  const command = "جایگزینی سرپرست " + byId("supervisor-branch").value.trim() + " | " + byId("seller").value.trim();
+  const { report } = await post("replace-supervisor", { command });
+  confirmation = report.match(/تایید جایگزینی [a-f0-9]{12}$/u)?.[0];
+  byId("confirm-supervisor").hidden = !confirmation;
+  showReport("supervisor-result", report.replace(/\nتایید جایگزینی [a-f0-9]{12}$/u, ""));
+});
+action(byId("confirm-supervisor"), "click", async () => {
+  if (!confirmation) return;
+  const { report } = await post("replace-supervisor", { command: confirmation });
+  confirmation = null;
+  byId("confirm-supervisor").hidden = true;
+  showReport("supervisor-result", report);
+});
+
+loadAccount().catch(error => {
+  if (byId("login").hidden) notice.textContent = error.message;
+});

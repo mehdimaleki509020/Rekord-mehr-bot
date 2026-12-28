@@ -1,3 +1,4 @@
+import { getMyPlusFile, initializeMyPlus, issueMyPlusCode, removeMyPlusFile, serveMyPlus } from "./myplus-operations.js";
 import { sellerBonus, supervisorBonus } from "./dey_rules.js";
 import { freezeAutumn, applyAutumn, signature } from "./dey_baseline.js";
 
@@ -138,6 +139,7 @@ async function init(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS supervisors(user_id TEXT PRIMARY KEY,store TEXT,store_key TEXT,display_name TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS bot_migrations(id TEXT PRIMARY KEY,applied_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
   ]);
+  if (env.MYPLUS_ASSETS) await initializeMyPlus(env.DB);
   // Never requeue archived Aban failures when Dey processing starts.
   initialized = true;
 }
@@ -381,6 +383,27 @@ async function admin(env, user, claim = false) {
   return false;
 }
 
+async function myPlusIdentity(env, userId) {
+  if (await admin(env, { id: userId })) return { role: "manager" };
+  const supervisor = await supervisorOf(env, userId);
+  if (supervisor) return { role: "supervisor", report: await branchStatus(env, supervisor.store) };
+  const person = await mine(env, userId);
+  if (person) return { role: "seller", report: sellerMessage(person) };
+  const account = await env.DB.prepare("SELECT 1 FROM dey_links WHERE user_id=?").bind(userId).first();
+  return account ? { role: "seller", report: await status(env, userId) } : null;
+}
+
+const myPlusOperations = {
+  identity: myPlusIdentity,
+  network: networkStatus,
+  winners: winnersStatus,
+  branch: branchStatus,
+  kick: kickProcessor,
+  replace: (env, userId, command) => replaceSupervisor(env, {
+    from: { id: userId }, chat: { id: userId, type: "private" }, text: command,
+  }, true),
+};
+
 async function register(env, userId, input) {
   if (!(await hasData(env))) return "ابتدا گزارش فروش دی باید بارگذاری و پردازش شود.";
   const parts = input.split("|").map((value) => value.trim());
@@ -531,6 +554,19 @@ async function hook(request, env) {
   const text = String(message.text || "").trim();
   const sup = await supervisorOf(env, user.id);
   const isAdmin = await admin(env, user);
+  if (env.MYPLUS_ASSETS && text === "کد مای پلاس") {
+    if (message.chat?.type !== "private" || String(chat) !== String(user.id)) {
+      await send(env, chat, "برای دریافت کد مای‌پلاس، در گفت‌وگوی خصوصی ربات بنویسید «کد مای پلاس».");
+    } else if (await myPlusIdentity(env, String(user.id))) {
+      const code = await issueMyPlusCode(env.DB, String(user.id));
+      const app = new URL("/myplus/", request.url);
+      await send(env, chat, "کد شخصی ورود به مای‌پلاس\n" + code + "\n" + app.href +
+        "\nاین کد را محرمانه نگه دارید. دریافت کد تازه، کد و نشست‌های قبلی را باطل می‌کند.");
+    } else {
+      await send(env, chat, "ابتدا ثبت‌نام فروشنده را در ربات کامل کنید یا از مدیر طرح بخواهید دسترسی شما را بررسی کند.");
+    }
+    return new Response("OK");
+  }
   const replacement=await replaceSupervisor(env,message,isAdmin);
   if(replacement!==null){await send(env,chat,replacement);return new Response("OK");}
 
@@ -753,6 +789,8 @@ async function processor(request, env, url) {
   if (request.method === "GET" && match) {
     const report = await env.DB.prepare("SELECT file_path FROM reports WHERE id=?").bind(Number(match[1])).first();
     if (!report?.file_path) return json({ error: "not_found" }, 404);
+    const appFile = await getMyPlusFile(env, report.file_path);
+    if (appFile) return appFile;
     const response = await fetch("https://tapi.bale.ai/file/bot" + token(env) + "/" + report.file_path);
     if (!response.ok) return json({ error: "bale_" + response.status }, 502);
     return new Response(response.body, { headers: { "content-type": "application/octet-stream" } });
@@ -777,6 +815,7 @@ async function processor(request, env, url) {
       await env.DB.prepare("UPDATE reports SET status='superseded', " +
         "processed_at=CURRENT_TIMESTAMP,note='Newer report already saved',file_path=NULL WHERE id=?")
         .bind(reportId).run();
+      await removeMyPlusFile(env, report.file_path);
       return json({ ok: true, superseded: true });
     }
     const last = await env.DB.prepare("SELECT MAX(days_elapsed) AS day FROM dey_stores").first();
@@ -792,14 +831,20 @@ async function processor(request, env, url) {
       return json({error:String(e.message||e)},422);
     }
     const archiveStatement = saved ? [] : [env.DB.prepare("INSERT INTO dey_autumn_archive(id,payload) VALUES(1,?)").bind(JSON.stringify(archive))];
-    await env.DB.batch([
+    const committed = await env.DB.batch([
       ...archiveStatement,
       ...statementsForSnapshot(env, data, reportId),
       env.DB.prepare("UPDATE reports SET status='superseded',processed_at=CURRENT_TIMESTAMP, " +
-        "note='Replaced by newer complete Dey report',file_path=NULL " +
-        "WHERE status='pending' AND id<?").bind(reportId),
+        "note='Replaced by newer complete Dey report'," +
+        "file_path=CASE WHEN file_path LIKE 'myplus/%' THEN file_path ELSE NULL END " +
+        "WHERE status='pending' AND id<? RETURNING file_path").bind(reportId),
     ]);
-    await send(env, report.uploader_chat_id, [
+    const superseded = committed.at(-1).results ?? [];
+    await Promise.all([
+      removeMyPlusFile(env, report.file_path),
+      ...superseded.map(row => removeMyPlusFile(env, row.file_path)),
+    ]);
+    if (report.uploader_chat_id) await send(env, report.uploader_chat_id, [
       "✅ گزارش دی پردازش و جایگزین شد.",
       "فروش تا روز " + data.days_elapsed + " دی: " + money(data.sales_m),
       "فروشندگان: " + data.sellers.length + " | فروشگاه‌ها: " + data.stores.length,
@@ -810,8 +855,9 @@ async function processor(request, env, url) {
   match = url.pathname.match(/^\/processor\/jobs\/(\d+)\/error$/);
   if (request.method === "POST" && match) {
     const data = await request.json().catch(() => ({}));
-    await env.DB.prepare("UPDATE reports SET status='error',processed_at=CURRENT_TIMESTAMP,note=? WHERE id=?")
-      .bind(String(data.error || "processor error").slice(0, 1000), Number(match[1])).run();
+    const report = await env.DB.prepare("UPDATE reports SET status='error',processed_at=CURRENT_TIMESTAMP,note=? WHERE id=? AND status='processing' RETURNING file_path")
+      .bind(String(data.error || "processor error").slice(0, 1000), Number(match[1])).first();
+    await removeMyPlusFile(env, report?.file_path);
     return json({ ok: true });
   }
   return json({ error: "not_found" }, 404);
@@ -832,6 +878,9 @@ export default {
     const url = new URL(request.url);
     try {
       await init(env);
+      if (env.MYPLUS_ASSETS && url.pathname.startsWith("/myplus/api/")) {
+        return await serveMyPlus(request, env, myPlusOperations);
+      }
       if (url.pathname.startsWith("/processor/")) return processor(request, env, url);
       if (request.method === "GET" && url.pathname === "/") {
         const latest = await env.DB.prepare("SELECT id,status,processed_at FROM reports ORDER BY id DESC LIMIT 1").first();
@@ -857,6 +906,11 @@ export default {
       return new Response("Not Found", { status: 404 });
     } catch (err) {
       console.log(err?.stack || String(err));
+      if (url.pathname.startsWith("/myplus/api/")) {
+        return new Response('{"error":"server_error"}', {
+          status: 500, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+        });
+      }
       return json({ ok: false, error: String(err?.message || err) }, 500);
     }
   },

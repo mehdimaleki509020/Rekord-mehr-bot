@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#e9f4f0">
+  <title>مای‌پلاس | انتخاب من</title>
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <main>
+    <header><span class="mark">My+</span><span>مای‌پلاس</span><button id="logout" hidden>خروج</button></header>
+    <p id="notice" role="status"></p>
+    <section id="login" hidden>
+      <h1>ورود به مای‌پلاس</h1>
+      <p>برای دریافت کد ورود، در گفت‌وگوی خصوصی ربات بله بنویسید «کد مای پلاس».</p>
+      <form id="login-form">
+        <label for="code">کد شخصی</label>
+        <input id="code" name="code" type="password" dir="ltr" spellcheck="false" autocomplete="current-password" maxlength="32" required>
+        <button type="submit">ورود</button>
+      </form>
+    </section>
+    <section id="account" hidden>
+      <h1 id="title"></h1>
+      <div id="personal"></div>
+      <div id="manager" hidden>
+        <div class="actions">
+          <button data-report="network">گزارش شبکه</button>
+          <button data-report="winners">مشمولان پاداش</button>
+        </div>
+        <form id="branch-form">
+          <label for="branch">نام فروشگاه</label>
+          <input id="branch" name="branch" maxlength="120" required>
+          <button type="submit">گزارش فروشگاه</button>
+        </form>
+        <pre id="report" hidden></pre>
+        <h2>فایل فروش و پردازش</h2>
+        <form id="upload-form">
+          <label for="file">فایل فروش تجمعی (.xlsb)</label>
+          <input id="file" type="file" name="file" accept=".xlsb" required>
+          <button type="submit">بارگذاری فایل</button>
+        </form>
+        <div class="actions">
+          <button id="refresh-reports" type="button">به‌روزرسانی وضعیت</button>
+          <button id="process" type="button">پردازش فوری</button>
+        </div>
+        <p id="pending"></p>
+        <ul id="reports"></ul>
+        <h2>ثبت یا تغییر سوپروایزر</h2>
+        <form id="supervisor-form">
+          <label for="supervisor-branch">نام دقیق فروشگاه</label>
+          <input id="supervisor-branch" name="branch" required maxlength="120">
+          <label for="seller">نام فروشنده ثبت‌شده</label>
+          <input id="seller" name="seller" required maxlength="120">
+          <button type="submit">بررسی تغییر</button>
+        </form>
+        <pre id="supervisor-result" hidden></pre>
+        <button id="confirm-supervisor" type="button" hidden>تأیید جایگزینی</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -3,6 +3,14 @@
   "main": "worker_dey.js",
   "compatibility_date": "2026-09-22",
   "workers_dev": true,
+  "assets": {
+    "directory": "./myplus-phase-one",
+    "binding": "MYPLUS_ASSETS",
+    "run_worker_first": ["/myplus/api/*"]
+  },
+  "r2_buckets": [
+    { "binding": "MYPLUS_REPORTS", "bucket_name": "myplus-sales-uploads" }
+  ],
   "triggers": { "crons": ["* * * * *"] },
   "d1_databases": [
     {
