@@ -241,6 +241,7 @@ if (activationCode) {
 } else {
   if (new URLSearchParams(location.search).get("staff") === "1") {
     byId("login-title").textContent = "ورود مدیر";
+    byId("login-purpose").textContent = "مدیریت دسترسی و گزارش فروش";
     byId("activate-panel").hidden = true;
     const template = byId("staff-login-template");
     template.replaceWith(template.content.cloneNode(true));

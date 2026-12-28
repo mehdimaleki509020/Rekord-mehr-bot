@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#191744">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="مای‌پلاس">
+  <meta name="apple-mobile-web-app-title" content="مای‌پلاس غیربرقی">
   <link rel="manifest" href="./myplus.webmanifest">
-  <link rel="apple-touch-icon" href="./app-icon-192.png">
-  <link rel="icon" type="image/png" href="./app-icon-192.png">
-  <title>مای‌پلاس | انتخاب من</title>
+  <link rel="apple-touch-icon" href="./non-electric-icon-192.png">
+  <link rel="icon" type="image/png" href="./non-electric-icon-192.png">
+  <meta name="description" content="گزارش عملکرد فروش ماهانه تیم غیربرقی انتخاب من">
+  <title>مای‌پلاس | غیربرقی انتخاب من</title>
   <link rel="stylesheet" href="./app.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -17,8 +18,8 @@
   <main>
     <header class="topbar">
       <div class="brand">
-        <img src="./app-icon-192.png" width="50" height="50" alt="">
-        <div><strong>مای‌پلاس</strong><span>انتخاب من</span></div>
+        <img src="./non-electric-icon-192.png" width="50" height="50" alt="">
+        <div><strong>مای‌پلاس</strong><span>غیربرقی انتخاب من</span></div>
       </div>
       <button id="logout" class="secondary" hidden>خروج</button>
     </header>
@@ -31,7 +32,7 @@
     </details>
     <p id="notice" role="status"></p>
     <section id="login" hidden>
-      <div class="login-icon" aria-hidden="true">↗</div>
+      <p class="login-purpose" id="login-purpose">گزارش عملکرد فروش ماهانه</p>
       <h1 id="login-title">ورود به مای‌پلاس</h1>
       <div id="activate-panel">
         <p>کد یک‌بارمصرفی را که مدیر برایتان فرستاده، وارد کنید.</p>
