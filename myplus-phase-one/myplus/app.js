@@ -33,7 +33,7 @@ function logoutView() {
   byId("confirm-supervisor").hidden = true;
   byId("user-access").open = false;
   byId("access-user").replaceChildren(new Option("انتخاب کاربر", ""));
-  clearActivationMessage();
+  clearIssuedCode();
   confirmation = null;
 }
 
@@ -76,13 +76,29 @@ async function loadAccount() {
     byId("upload-form").hidden = !uploads;
     return loadReports();
   }
-  const values = role === "seller" ? report.split("\n") : [report];
-  byId("personal").replaceChildren(...values.map(value => {
-    const item = document.createElement(role === "seller" ? "p" : "pre");
-    item.className = "metric";
-    item.textContent = value;
-    return item;
-  }));
+  const personal = byId("personal");
+  const totals = role === "seller"
+    ? report.split("\n").map(line => line.match(/(تارگت شخصی|فروش تاکنون):\s*(.+)$/u))
+    : [];
+  if (totals.length === 2 && totals.every(Boolean)) {
+    const metrics = document.createElement("dl");
+    metrics.className = "metrics";
+    for (const [, title, value] of totals) {
+      const card = document.createElement("div");
+      if (title === "فروش تاکنون") card.className = "sales";
+      const label = document.createElement("dt");
+      label.textContent = title;
+      const amount = document.createElement("dd");
+      amount.textContent = value;
+      card.append(label, amount);
+      metrics.append(card);
+    }
+    personal.replaceChildren(metrics);
+    return;
+  }
+  const details = document.createElement("pre");
+  details.textContent = report;
+  personal.replaceChildren(details);
 }
 
 function action(element, event, work) {
@@ -146,14 +162,14 @@ action(byId("confirm-supervisor"), "click", async () => {
   showReport("supervisor-result", report);
 });
 
-function clearActivationMessage() {
-  byId("activation-message").value = "";
+function clearIssuedCode() {
+  byId("issued-code").value = "";
   byId("activation-result").hidden = true;
 }
 
 byId("user-access").addEventListener("toggle", async event => {
   if (!event.currentTarget.open) {
-    clearActivationMessage();
+    clearIssuedCode();
     return;
   }
   const select = byId("access-user");
@@ -179,23 +195,16 @@ byId("user-access").addEventListener("toggle", async event => {
     notice.textContent = error.message;
   } finally { select.disabled = false; }
 });
-byId("access-user").addEventListener("change", clearActivationMessage);
+byId("access-user").addEventListener("change", clearIssuedCode);
 
 action(byId("user-access-form"), "submit", async () => {
   const select = byId("access-user");
   if (select.disabled || !select.value) return;
   const selection = select.value;
-  const target = JSON.parse(selection);
-  const label = select.selectedOptions[0].textContent;
-  clearActivationMessage();
-  const { link, code } = await post("activation-issue", target);
+  clearIssuedCode();
+  const { code } = await post("activation-issue", JSON.parse(selection));
   if (!byId("user-access").open || select.value !== selection) return;
-  byId("activation-message").value = [
-    "فعال‌سازی مای‌پلاس برای " + label + (target.role === "supervisor" ? " (سوپروایزر)" : " (فروشنده)"),
-    "لینک خصوصی: " + link,
-    "کد یک‌بارمصرف: " + code,
-    "لینک و کد برای یک فعال‌سازی مشترک هستند و ۲۴ ساعت اعتبار دارند. اگر اپ را نصب کرده‌اید، کد را داخل خود اپ در صفحه ورود مای‌پلاس وارد کنید.",
-  ].join("\n");
+  byId("issued-code").value = code;
   byId("activation-result").hidden = false;
 });
 action(byId("revoke-access"), "click", async () => {
@@ -206,19 +215,20 @@ action(byId("revoke-access"), "click", async () => {
   }
   const label = select.selectedOptions[0].textContent;
   if (!window.confirm("لینک و ورودهای فعال‌شده از پنل برای «" + label + "» لغو شود؟")) return;
-  clearActivationMessage();
+  clearIssuedCode();
   await post("activation-revoke", JSON.parse(select.value));
   notice.textContent = "دسترسی فعال‌شده از پنل لغو شد.";
 });
 action(byId("copy-activation"), "click", async () => {
-  const message = byId("activation-message");
+  const code = byId("issued-code");
+  if (!code.value) return;
   try {
-    await navigator.clipboard.writeText(message.value);
-    notice.textContent = "پیام کپی شد.";
+    await navigator.clipboard.writeText(code.value);
+    notice.textContent = "کد کپی شد.";
   } catch {
-    message.focus();
-    message.select();
-    notice.textContent = "متن انتخاب شد. آن را کپی کنید.";
+    code.focus();
+    code.select();
+    notice.textContent = "کد انتخاب شد. آن را کپی کنید.";
   }
 });
 
