@@ -290,7 +290,7 @@ export async function serveMyPlus(request, env, operations) {
   }
   if (route === "reports" && request.method === "GET") {
     const [latest, queue] = await db.batch([
-      db.prepare("SELECT id,file_name,status,created_at,processed_at,matched_sellers FROM reports ORDER BY id DESC LIMIT 10"),
+      db.prepare("SELECT id,file_name,status,created_at,processed_at,matched_sellers,CASE WHEN status='error' THEN substr(note,1,250) END AS error FROM reports ORDER BY id DESC LIMIT 10"),
       db.prepare("SELECT COUNT(*) AS count FROM reports WHERE status='pending'"),
     ]);
     return json({ reports: latest.results, pending: queue.results[0].count });

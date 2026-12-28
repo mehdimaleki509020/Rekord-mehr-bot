@@ -56,16 +56,11 @@ section {
   padding-block: clamp(1.4rem, 5vw, 2.4rem);
 }
 #login p { color: #e3dcf1; }
-.login-icon {
-  display: grid;
-  place-items: center;
-  width: 3rem;
-  height: 3rem;
-  margin-block-end: .9rem;
-  border-radius: 1rem;
-  background: #a4f6db20;
+#login .login-purpose {
+  margin: 0 0 .45rem;
   color: var(--mint);
-  font: 700 1.55rem/1 system-ui, sans-serif;
+  font-size: .88rem;
+  font-weight: 700;
 }
 h1 { margin: 0 0 .75rem; font-size: clamp(1.35rem, 5vw, 1.8rem); line-height: 1.45; }
 h2 { font-size: 1.1rem; margin-block: 1.5rem .55rem; }
@@ -196,7 +191,7 @@ pre {
 }
 .install p { font-size: .88rem; color: var(--muted); }
 #manager { margin-block-start: 1.1rem; }
-#user-access, #activation-result { margin-block-end: .85rem; }
+#sales-upload, #user-access, #activation-result { margin-block-end: .85rem; }
 #activation-result #copy-activation { margin-block-start: .45rem; }
 #reports { padding-inline-start: 1.2rem; }
 @media (min-width: 640px) {

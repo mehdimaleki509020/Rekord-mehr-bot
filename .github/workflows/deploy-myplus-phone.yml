@@ -29,14 +29,13 @@ jobs:
           path = Path("myplus-phone-assets/myplus/index.html")
           html = path.read_text()
           html = html.replace(
-              "برای دریافت کد ورود، در گفت‌وگوی خصوصی ربات بله بنویسید «کد مای پلاس».",
-              "نسخه آزمایشی با داده‌های نمونه. کد تست را وارد کنید.",
+              "گزارش عملکرد فروش ماهانه</p>",
+              "نسخه آزمایشی با داده‌های نمونه</p>",
           )
           html = html.replace(
-              '<input id="file" type="file" name="file" accept=".xlsb" required>',
-              '<p>بارگذاری و پردازش فایل در این پیش‌نمایش غیرفعال است.</p>',
+              "فرمت XLSB، حداکثر ۲۰ مگابایت",
+              "فقط فایل آزمایشی. پردازش در این نسخه انجام نمی‌شود.",
           )
-          html = html.replace('<button type="submit">بارگذاری فایل</button>', '')
           html = html.replace('<button id="process" type="button">پردازش فوری</button>', '<button id="process" type="button" hidden>پردازش فوری</button>')
           html = html.replace('<h2>ثبت یا تغییر سوپروایزر</h2>', '<h2 hidden>ثبت یا تغییر سوپروایزر</h2>')
           html = html.replace('<form id="supervisor-form">', '<form id="supervisor-form" hidden>')

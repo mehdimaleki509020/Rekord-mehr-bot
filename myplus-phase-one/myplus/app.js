@@ -17,8 +17,10 @@ const statusLabels = {
 };
 const format = new Intl.NumberFormat("fa-IR");
 let confirmation;
+let reportPoll;
 
 function logoutView() {
+  clearTimeout(reportPoll);
   byId("manager").hidden = true;
   byId("account").hidden = true;
   byId("logout").hidden = true;
@@ -54,15 +56,22 @@ const post = (endpoint, data) => api(endpoint, {
 });
 
 async function loadReports() {
+  clearTimeout(reportPoll);
   const { reports, pending } = await api("reports");
+  if (byId("manager").hidden) return;
   byId("pending").textContent = "فایل‌های در صف: " + format.format(pending);
   byId("reports").replaceChildren(...reports.map(report => {
     const item = document.createElement("li");
     item.textContent = "#" + format.format(report.id) + " · " + report.file_name +
       " · " + (statusLabels[report.status] || "نامشخص") +
-      (report.matched_sellers == null ? "" : " · " + format.format(report.matched_sellers) + " فروشنده");
+      (report.matched_sellers == null ? "" : " · " + format.format(report.matched_sellers) + " فروشنده") +
+      (report.error ? " · " + report.error : "");
     return item;
   }));
+  if (pending > 0 || reports.some(report => report.status === "processing")) {
+    clearTimeout(reportPoll);
+    reportPoll = setTimeout(() => { loadReports().catch(() => {}); }, 8000);
+  }
 }
 
 async function loadAccount() {
@@ -132,6 +141,9 @@ action(byId("branch-form"), "submit", async () => {
 });
 action(byId("upload-form"), "submit", async () => {
   const file = byId("file").files[0];
+  if (!file) return;
+  if (file.size > 20 * 1024 * 1024) throw new Error(errors.file_too_large);
+  notice.textContent = "در حال بارگذاری فایل…";
   const receipt = await api("reports?filename=" + encodeURIComponent(file.name), { method: "POST", body: file });
   byId("upload-form").reset();
   notice.textContent = (receipt.duplicate ? "این فایل قبلاً دریافت شده. گزارش " : "فایل دریافت شد. گزارش ") +
@@ -241,6 +253,7 @@ if (activationCode) {
 } else {
   if (new URLSearchParams(location.search).get("staff") === "1") {
     byId("login-title").textContent = "ورود مدیر";
+    byId("login-purpose").textContent = "مدیریت دسترسی و گزارش فروش";
     byId("activate-panel").hidden = true;
     const template = byId("staff-login-template");
     template.replaceWith(template.content.cloneNode(true));
