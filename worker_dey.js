@@ -392,14 +392,12 @@ async function myPlusIdentity(env, userId) {
   if (await admin(env, { id: userId })) return { role: "manager" };
   const supervisor = await supervisorOf(env, userId);
   if (supervisor) return { role: "supervisor", report: await branchStatus(env, supervisor.store) };
-  const person = await mine(env, userId);
-  if (person) return { role: "seller", report: sellerMessage(person) };
-  const account = await env.DB.prepare("SELECT 1 FROM dey_links WHERE user_id=?").bind(userId).first();
-  return account ? { role: "seller", report: await status(env, userId) } : null;
+  return null;
 }
 
 const myPlusOperations = {
   identity: myPlusIdentity,
+  staff: async (env, userId) => await admin(env, { id: userId }) || Boolean(await supervisorOf(env, userId)),
   network: networkStatus,
   winners: winnersStatus,
   branch: branchStatus,
@@ -562,13 +560,13 @@ async function hook(request, env) {
   if (env.MYPLUS_ASSETS && text === "کد مای پلاس") {
     if (message.chat?.type !== "private" || String(chat) !== String(user.id)) {
       await send(env, chat, "برای دریافت کد مای‌پلاس، در گفت‌وگوی خصوصی ربات بنویسید «کد مای پلاس».");
-    } else if (await myPlusIdentity(env, String(user.id))) {
+    } else if (isAdmin || sup) {
       const code = await issueMyPlusCode(env.DB, String(user.id));
-      const app = new URL("/myplus/", request.url);
-      await send(env, chat, "کد شخصی ورود به مای‌پلاس\n" + code + "\n" + app.href +
+      const app = new URL("/myplus/?staff=1", request.url);
+      await send(env, chat, "کد ورود مدیر یا سوپروایزر به مای‌پلاس\n" + code + "\n" + app.href +
         "\nاین کد را محرمانه نگه دارید. دریافت کد تازه، کد و نشست‌های قبلی را باطل می‌کند.");
     } else {
-      await send(env, chat, "ابتدا ثبت‌نام فروشنده را در ربات کامل کنید یا از مدیر طرح بخواهید دسترسی شما را بررسی کند.");
+      await send(env, chat, "برای ورود به مای‌پلاس، کد یک‌بارمصرف فعال‌سازی را از مدیر طرح دریافت کنید.");
     }
     return new Response("OK");
   }

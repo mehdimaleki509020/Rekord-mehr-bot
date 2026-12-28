@@ -74,4 +74,3 @@ select, textarea {
 textarea { display: block; margin-block: .4rem; resize: vertical; }
 .secondary { background: white; color: #19584a; }
 #activate-panel { margin-block-start: 1.2rem; }
-#activate-panel summary { cursor: pointer; font-weight: bold; }

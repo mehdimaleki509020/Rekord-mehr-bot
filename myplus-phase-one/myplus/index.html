@@ -24,22 +24,22 @@
     </details>
     <p id="notice" role="status"></p>
     <section id="login" hidden>
-      <h1>ورود به مای‌پلاس</h1>
-      <p>برای دریافت کد ورود، در گفت‌وگوی خصوصی ربات بله بنویسید «کد مای پلاس».</p>
-      <form id="login-form">
-        <label for="code">کد شخصی</label>
-        <input id="code" name="code" type="password" dir="ltr" spellcheck="false" autocomplete="current-password" maxlength="32" required>
-        <button type="submit">ورود</button>
-      </form>
-      <details id="activate-panel">
-        <summary>فعال‌سازی با کد مدیر</summary>
-        <p>اگر مای‌پلاس را نصب کرده‌اید، برای ورود در خود اپ، کد یک‌بارمصرف مدیر را در همان اپ وارد کنید.</p>
+      <h1 id="login-title">ورود به مای‌پلاس</h1>
+      <div id="activate-panel">
+        <p>کد یک‌بارمصرفی را که مدیر برایتان فرستاده، وارد کنید.</p>
         <form id="activate-form">
-          <label for="activation-code">کد یک‌بارمصرف</label>
+          <label for="activation-code">کد فعال‌سازی مدیر</label>
           <input id="activation-code" name="activation-code" type="password" dir="ltr" spellcheck="false" autocomplete="one-time-code" maxlength="32" required>
           <button type="submit">فعال‌سازی روی این دستگاه</button>
         </form>
-      </details>
+      </div>
+      <template id="staff-login-template">
+        <form id="staff-login-form">
+          <label for="staff-code">کد ورود مدیر یا سوپروایزر</label>
+          <input id="staff-code" name="staff-code" type="password" dir="ltr" spellcheck="false" autocomplete="current-password" maxlength="32" required>
+          <button type="submit">ورود</button>
+        </form>
+      </template>
     </section>
     <section id="account" hidden>
       <nav class="sections" aria-label="بخش‌های مای‌پلاس">

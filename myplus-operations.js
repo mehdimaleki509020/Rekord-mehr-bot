@@ -76,16 +76,21 @@ async function readBody(request, limit) {
   }
 }
 
-async function login(db, request) {
+async function staffLogin(env, request, canSignIn) {
+  const db = env.DB;
   const body = await readBody(request, 256);
   if (!body) return json({ error: "invalid_code" }, 400);
   const input = JSON.parse(await body.text());
   const code = typeof input?.code === "string" ? input.code.trim().toLowerCase() : "";
   if (!codePattern.test(code)) return json({ error: "invalid_code" }, 401);
+  const codeHash = await hash(code);
+  const account = await db.prepare("SELECT user_id FROM myplus_accounts WHERE code_hash=?")
+    .bind(codeHash).first();
+  if (!account || !(await canSignIn(env, account.user_id))) return json({ error: "invalid_code" }, 401);
   const session = randomCode();
   const result = await db.prepare(
     "INSERT INTO myplus_sessions(session_hash,user_id,expires) SELECT ?,user_id,? FROM myplus_accounts WHERE code_hash=?"
-  ).bind(await hash(session), now() + sessionSeconds, await hash(code)).run();
+  ).bind(await hash(session), now() + sessionSeconds, codeHash).run();
   if (!result.meta.changes) return json({ error: "invalid_code" }, 401);
   await db.prepare("DELETE FROM myplus_sessions WHERE expires<=?").bind(now()).run();
   return json({ ok: true }, 200, cookie(session, sessionSeconds));
@@ -206,8 +211,9 @@ export async function serveMyPlus(request, env, operations) {
       request.headers.get("Origin") !== url.origin)) return json({ error: "forbidden" }, 403);
 
   const db = env.DB;
-  if (route === "login" && request.method === "POST") {
-    try { return await login(db, request); }
+  if (route === "login") return json({ error: "not_found" }, 404);
+  if (route === "staff-login" && request.method === "POST") {
+    try { return await staffLogin(env, request, operations.staff); }
     catch (error) {
       if (error instanceof SyntaxError) return json({ error: "invalid_code" }, 400);
       throw error;
