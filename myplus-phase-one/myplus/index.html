@@ -53,7 +53,7 @@
     <section id="account" hidden>
       <h1 id="title"></h1>
       <div id="personal"></div>
-      <nav class="sections" aria-label="بخش‌های مای‌پلاس">
+      <nav id="sections" class="sections" aria-label="بخش‌های مای‌پلاس">
         <ul>
           <li aria-current="page"><span class="section-icon" aria-hidden="true">▥</span><strong>عملکرد ماه</strong></li>
           <li><span class="section-icon" aria-hidden="true">…</span><span>مربی متنی</span><small>به‌زودی</small></li>
@@ -61,22 +61,22 @@
           <li><span class="section-icon" aria-hidden="true">▤</span><span>آموزش و بانک دانش</span><small>به‌زودی</small></li>
         </ul>
       </nav>
+      <details id="sales-upload" class="install" open hidden>
+        <summary>بارگذاری فایل فروش</summary>
+        <form id="upload-form">
+          <label for="file">فایل تجمعی فروش ماه</label>
+          <small>فرمت XLSB، حداکثر ۲۰ مگابایت</small>
+          <input id="file" type="file" name="file" accept=".xlsb" required>
+          <button type="submit">بارگذاری فایل</button>
+        </form>
+        <div class="actions">
+          <button id="refresh-reports" type="button">به‌روزرسانی وضعیت</button>
+          <button id="process" type="button">پردازش فوری</button>
+        </div>
+        <p id="pending" role="status"></p>
+        <ul id="reports"></ul>
+      </details>
       <div id="manager" hidden>
-        <details id="sales-upload" class="install" open>
-          <summary>بارگذاری فایل فروش</summary>
-          <form id="upload-form">
-            <label for="file">فایل تجمعی فروش ماه</label>
-            <small>فرمت XLSB، حداکثر ۲۰ مگابایت</small>
-            <input id="file" type="file" name="file" accept=".xlsb" required>
-            <button type="submit">بارگذاری فایل</button>
-          </form>
-          <div class="actions">
-            <button id="refresh-reports" type="button">به‌روزرسانی وضعیت</button>
-            <button id="process" type="button">پردازش فوری</button>
-          </div>
-          <p id="pending" role="status"></p>
-          <ul id="reports"></ul>
-        </details>
         <details id="user-access" class="install">
           <summary>دسترسی کاربران</summary>
           <form id="user-access-form">

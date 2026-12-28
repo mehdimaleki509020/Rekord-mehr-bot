@@ -1,5 +1,5 @@
 export { MyPlusReportStore } from "./myplus-report-store.js";
-import { getMyPlusFile, initializeMyPlus, issueMyPlusCode, myPlusSellerKey, myPlusSupervisorId, removeMyPlusFile, serveMyPlus } from "./myplus-operations.js";
+import { getMyPlusFile, initializeMyPlus, issueMyPlusCode, myPlusSellerKey, myPlusSupervisorId, removeMyPlusFile, salesUploaderId, serveMyPlus } from "./myplus-operations.js";
 import { sellerBonus, supervisorBonus } from "./dey_rules.js";
 import { freezeAutumn, applyAutumn, signature } from "./dey_baseline.js";
 
@@ -385,6 +385,7 @@ async function admin(env, user, claim = false) {
 }
 
 async function myPlusIdentity(env, userId) {
+  if (userId === salesUploaderId) return { role: "uploader" };
   const sellerKey = myPlusSellerKey(userId);
   if (sellerKey !== null) {
     const person = await env.DB.prepare("SELECT * FROM dey_people WHERE seller_key=?").bind(sellerKey).first();

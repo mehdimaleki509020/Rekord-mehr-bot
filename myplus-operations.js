@@ -5,10 +5,12 @@ const sessionSeconds = 30 * 24 * 60 * 60;
 const activationSeconds = 24 * 60 * 60;
 const sellerPrefix = "myplus-seller:";
 const supervisorPrefix = "myplus-supervisor:";
+export const salesUploaderId = "myplus-uploader:sales";
 const activationSubjects =
   "SELECT seller_key AS invite_key,'" + sellerPrefix + "'||seller_key AS account_id FROM dey_people " +
   "UNION ALL SELECT '" + supervisorPrefix + "'||user_id AS invite_key,'" +
-  supervisorPrefix + "'||user_id AS account_id FROM supervisors";
+  supervisorPrefix + "'||user_id AS account_id FROM supervisors " +
+  "UNION ALL SELECT '" + salesUploaderId + "','" + salesUploaderId + "'";
 const codePattern = /^[a-f0-9]{32}$/;
 const reportPrefix = "myplus/";
 
@@ -32,7 +34,8 @@ function activationTarget(input) {
     const accountId = supervisorPrefix + key;
     return { inviteKey: accountId, accountId };
   }
-  if (role !== "seller" || key.startsWith(supervisorPrefix)) return null;
+  if (role === "uploader" && key === "sales") return { inviteKey: salesUploaderId, accountId: salesUploaderId };
+  if (role !== "seller" || key.startsWith(supervisorPrefix) || key === salesUploaderId) return null;
   return { inviteKey: key, accountId: sellerPrefix + key };
 }
 
@@ -164,6 +167,10 @@ async function activate(db, request) {
       "FROM myplus_invites JOIN (" + activationSubjects + ") AS subject ON subject.invite_key=myplus_invites.seller_key " +
       "WHERE used_session=?"
     ).bind(sessionHash, current + sessionSeconds, sessionHash),
+    db.prepare(
+      "DELETE FROM myplus_sessions WHERE user_id=? AND session_hash<>? AND " +
+      "EXISTS (SELECT 1 FROM myplus_invites WHERE seller_key=? AND used_session=?)"
+    ).bind(salesUploaderId, sessionHash, salesUploaderId, sessionHash),
     db.prepare("DELETE FROM myplus_sessions WHERE expires<=?").bind(current),
   ]);
   if (!created.meta.changes) return json({ error: "invalid_activation" }, 401);
@@ -187,13 +194,15 @@ async function upload(env, request, userId, kick) {
 
   const id = "myplus:" + await digest(bytes);
   const existing = () => env.DB.prepare(
-    "SELECT id,status FROM reports WHERE file_id=? AND status IN ('pending','processing','done') LIMIT 1"
+    "SELECT id,status,uploader_user_id FROM reports WHERE file_id=? AND status IN ('pending','processing','done') LIMIT 1"
   ).bind(id).first();
-  const previous = await existing();
-  if (previous) {
-    if (previous.status === "pending") await kick(env);
-    return json({ ...previous, duplicate: true });
+  async function duplicateReceipt(report) {
+    if (report.status === "pending") await kick(env);
+    if (userId === salesUploaderId && report.uploader_user_id !== userId) return json({ duplicate: true });
+    return json({ id: report.id, status: report.status, duplicate: true });
   }
+  const previous = await existing();
+  if (previous) return duplicateReceipt(previous);
   const path = reportPrefix + crypto.randomUUID();
   await storage.put(path, bytes);
   let row;
@@ -205,8 +214,7 @@ async function upload(env, request, userId, kick) {
     const duplicate = await existing();
     await removeMyPlusFile(env, path);
     if (!duplicate) throw error;
-    if (duplicate.status === "pending") await kick(env);
-    return json({ ...duplicate, duplicate: true });
+    return duplicateReceipt(duplicate);
   }
   await kick(env);
   return json(row, 202);
@@ -223,6 +231,19 @@ export async function removeMyPlusFile(env, path) {
   if (path?.startsWith(reportPrefix)) {
     await myPlusReportStorage(env)?.delete(path).catch(() => {});
   }
+}
+
+async function uploadHistory(db, owner) {
+  const filter = owner ? " WHERE uploader_user_id=?" : "";
+  const history = db.prepare(
+    "SELECT id,file_name,status,created_at,processed_at,matched_sellers," +
+    "CASE WHEN status='error' THEN substr(note,1,250) END AS error FROM reports" +
+    filter + " ORDER BY id DESC LIMIT 10"
+  );
+  const queued = db.prepare("SELECT COUNT(*) AS count FROM reports WHERE status='pending'" +
+    (owner ? " AND uploader_user_id=?" : ""));
+  const [latest, queue] = await db.batch(owner ? [history.bind(owner), queued.bind(owner)] : [history, queued]);
+  return json({ reports: latest.results, pending: queue.results[0].count });
 }
 
 export async function serveMyPlus(request, env, operations) {
@@ -264,7 +285,13 @@ export async function serveMyPlus(request, env, operations) {
   if (!identity) return json({ error: "forbidden" }, 403);
   if (route === "me" && request.method === "GET") {
     const { role, report } = identity;
-    return json(role === "manager" ? { role, report, uploads: Boolean(myPlusReportStorage(env)) } : { role, report });
+    return json(role === "manager" || role === "uploader"
+      ? { role, report, uploads: Boolean(myPlusReportStorage(env)) }
+      : { role, report });
+  }
+  if (route === "reports" && (identity.role === "manager" || identity.role === "uploader")) {
+    if (request.method === "GET") return uploadHistory(db, identity.role === "uploader" ? userId : null);
+    if (request.method === "POST") return upload(env, request, userId, operations.kick);
   }
   if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
   if (route === "activation-sellers" && request.method === "GET") {
@@ -272,7 +299,10 @@ export async function serveMyPlus(request, env, operations) {
       db.prepare("SELECT seller_key,seller_name,store FROM dey_people ORDER BY store,seller_name,seller_key"),
       db.prepare("SELECT user_id,display_name,store FROM supervisors ORDER BY store,display_name,user_id"),
     ]);
-    return json({ sellers: sellers.results, supervisors: supervisors.results });
+    return json({
+      sellers: sellers.results, supervisors: supervisors.results,
+      uploaders: [{ key: "sales", name: "کارشناس بارگذاری فروش" }],
+    });
   }
   if ((route === "activation-issue" || route === "activation-revoke") && request.method === "POST") {
     try { return await changeUserAccess(db, request, userId, route === "activation-revoke"); }
@@ -290,14 +320,6 @@ export async function serveMyPlus(request, env, operations) {
     return name && name.length <= 120 ? json({ report: await operations.branch(env, name) }) :
       json({ error: "invalid_branch" }, 400);
   }
-  if (route === "reports" && request.method === "GET") {
-    const [latest, queue] = await db.batch([
-      db.prepare("SELECT id,file_name,status,created_at,processed_at,matched_sellers,CASE WHEN status='error' THEN substr(note,1,250) END AS error FROM reports ORDER BY id DESC LIMIT 10"),
-      db.prepare("SELECT COUNT(*) AS count FROM reports WHERE status='pending'"),
-    ]);
-    return json({ reports: latest.results, pending: queue.results[0].count });
-  }
-  if (route === "reports" && request.method === "POST") return upload(env, request, userId, operations.kick);
   if (route === "process" && request.method === "POST") return json(await operations.kick(env));
   if (route === "replace-supervisor" && request.method === "POST") {
     const body = await readBody(request, 2048);

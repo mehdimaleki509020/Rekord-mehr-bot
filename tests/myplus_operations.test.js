@@ -144,6 +144,41 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   assert.equal(queue.pending, 1);
   assert.equal(queue.reports[0].id, receipt.id);
 
+  const uploaderTarget = { role: "uploader", key: "sales" };
+  const uploaderIssue = { method: "POST", body: JSON.stringify(uploaderTarget) };
+  assert.equal((await request("activation-issue", { session: supervisor, ...uploaderIssue })).status, 403);
+  const managerDirectory = await (await request("activation-sellers", { session: manager })).json();
+  assert.deepEqual(managerDirectory.uploaders, [{ key: "sales", name: "کارشناس بارگذاری فروش" }]);
+  const startUploaderSession = async () => {
+    const issued = await request("activation-issue", { session: manager, ...uploaderIssue });
+    assert.equal(issued.status, 201);
+    const { code } = await issued.json();
+    const activated = await request("activate", { method: "POST", body: JSON.stringify({ code }) });
+    assert.equal(activated.status, 200);
+    return activated.headers.get("set-cookie").split(";")[0];
+  };
+  const uploader = await startUploaderSession();
+  assert.deepEqual(await (await request("me", { session: uploader })).json(), { role: "uploader", uploads: true });
+  assert.equal((await request("network", { session: uploader })).status, 403);
+  assert.equal((await request("process", { session: uploader, method: "POST" })).status, 403);
+  assert.equal((await request("activation-sellers", { session: uploader })).status, 403);
+  assert.deepEqual(await (await request("reports", { session: uploader })).json(), { reports: [], pending: 0 });
+  const uploaderDuplicate = await request(name, { session: uploader, method: "POST", body: bytes });
+  assert.deepEqual(await uploaderDuplicate.json(), { duplicate: true });
+  const uploaderFile = await request("reports?filename=expert.xlsb", {
+    session: uploader, method: "POST", body: Uint8Array.of(...bytes, 20),
+  });
+  assert.equal(uploaderFile.status, 202);
+  const uploaderReceipt = await uploaderFile.json();
+  const ownQueue = await (await request("reports", { session: uploader })).json();
+  assert.deepEqual(ownQueue.reports.map(row => row.id), [uploaderReceipt.id]);
+  assert.equal(ownQueue.pending, 1);
+  const nextUploader = await startUploaderSession();
+  assert.equal((await request("me", { session: uploader })).status, 401);
+  assert.equal((await request("me", { session: nextUploader })).status, 200);
+  assert.equal((await request("activation-revoke", { session: manager, ...uploaderIssue })).status, 200);
+  assert.equal((await request("me", { session: nextUploader })).status, 401);
+
   await DB.prepare(
     "INSERT INTO dey_people VALUES('a:new','اراک','اراک','فروشنده بدون حساب بله',600,650,12,17)"
   ).run();

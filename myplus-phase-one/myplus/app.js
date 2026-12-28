@@ -1,6 +1,6 @@
 const byId = id => document.getElementById(id);
 const notice = byId("notice");
-const roles = { seller: "عملکرد ماه من", supervisor: "عملکرد ماه تیم", manager: "عملکرد ماه شبکه" };
+const roles = { seller: "عملکرد ماه من", supervisor: "عملکرد ماه تیم", manager: "عملکرد ماه شبکه", uploader: "کارشناس بارگذاری فروش" };
 const errors = {
   unauthenticated: "لطفاً دوباره وارد شوید.",
   invalid_code: "کد ورود معتبر نیست.",
@@ -22,6 +22,7 @@ let reportPoll;
 function logoutView() {
   clearTimeout(reportPoll);
   byId("manager").hidden = true;
+  byId("sales-upload").hidden = true;
   byId("account").hidden = true;
   byId("logout").hidden = true;
   byId("login").hidden = false;
@@ -58,7 +59,7 @@ const post = (endpoint, data) => api(endpoint, {
 async function loadReports() {
   clearTimeout(reportPoll);
   const { reports, pending } = await api("reports");
-  if (byId("manager").hidden) return;
+  if (byId("sales-upload").hidden) return;
   byId("pending").textContent = "فایل‌های در صف: " + format.format(pending);
   byId("reports").replaceChildren(...reports.map(report => {
     const item = document.createElement("li");
@@ -80,8 +81,13 @@ async function loadAccount() {
   byId("account").hidden = false;
   byId("logout").hidden = false;
   byId("title").textContent = roles[role];
+  const canAccessUploads = role === "manager" || role === "uploader";
   byId("manager").hidden = role !== "manager";
-  if (role === "manager") {
+  byId("process").hidden = role !== "manager";
+  byId("sections").hidden = role === "uploader";
+  byId("sales-upload").hidden = !canAccessUploads;
+  if (canAccessUploads) {
+    byId("personal").replaceChildren();
     byId("upload-form").hidden = !uploads;
     return loadReports();
   }
@@ -146,8 +152,8 @@ action(byId("upload-form"), "submit", async () => {
   notice.textContent = "در حال بارگذاری فایل…";
   const receipt = await api("reports?filename=" + encodeURIComponent(file.name), { method: "POST", body: file });
   byId("upload-form").reset();
-  notice.textContent = (receipt.duplicate ? "این فایل قبلاً دریافت شده. گزارش " : "فایل دریافت شد. گزارش ") +
-    format.format(receipt.id);
+  const receiptMessage = receipt.duplicate ? "این فایل قبلاً دریافت شده." : "فایل دریافت شد.";
+  notice.textContent = receiptMessage + (receipt.id ? " گزارش " + format.format(receipt.id) : "");
   await loadReports();
 });
 action(byId("refresh-reports"), "click", loadReports);
@@ -188,16 +194,18 @@ byId("user-access").addEventListener("toggle", async event => {
   const previous = select.value;
   select.disabled = true;
   try {
-    const { sellers, supervisors } = await api("activation-sellers");
+    const { sellers, supervisors, uploaders = [] } = await api("activation-sellers");
     const groups = [
       ["فروشندگان", "seller", sellers, "seller_name", "seller_key"],
       ["سوپروایزرها", "supervisor", supervisors, "display_name", "user_id"],
+      ["کارشناسان", "uploader", uploaders, "name", "key"],
     ];
     select.replaceChildren(new Option("انتخاب کاربر", ""), ...groups.map(([label, role, users, name, key]) => {
       const group = document.createElement("optgroup");
       group.label = label;
       for (const user of users) {
-        group.append(new Option((user[name] || label) + " · " + user.store, JSON.stringify({ role, key: user[key] })));
+        const text = (user[name] || label) + (user.store ? " · " + user.store : "");
+        group.append(new Option(text, JSON.stringify({ role, key: user[key] })));
       }
       return group;
     }));
