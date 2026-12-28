@@ -1,3 +1,5 @@
+import { myPlusReportStorage, uploadLimit } from "./myplus-report-store.js";
+
 const cookieName = "__Secure-myplus-operations";
 const sessionSeconds = 30 * 24 * 60 * 60;
 const activationSeconds = 24 * 60 * 60;
@@ -7,7 +9,6 @@ const activationSubjects =
   "SELECT seller_key AS invite_key,'" + sellerPrefix + "'||seller_key AS account_id FROM dey_people " +
   "UNION ALL SELECT '" + supervisorPrefix + "'||user_id AS invite_key,'" +
   supervisorPrefix + "'||user_id AS account_id FROM supervisors";
-const uploadLimit = 20 * 1024 * 1024;
 const codePattern = /^[a-f0-9]{32}$/;
 const reportPrefix = "myplus/";
 
@@ -170,7 +171,8 @@ async function activate(db, request) {
 }
 
 async function upload(env, request, userId, kick) {
-  if (!env.MYPLUS_REPORTS) return json({ error: "uploads_unavailable" }, 503);
+  const storage = myPlusReportStorage(env);
+  if (!storage) return json({ error: "uploads_unavailable" }, 503);
   const filename = new URL(request.url).searchParams.get("filename") || "";
   if (filename.length > 200 || !/^[^/\\\u0000-\u001f]+\.xlsb$/i.test(filename)) {
     return json({ error: "invalid_file" }, 400);
@@ -193,7 +195,7 @@ async function upload(env, request, userId, kick) {
     return json({ ...previous, duplicate: true });
   }
   const path = reportPrefix + crypto.randomUUID();
-  await env.MYPLUS_REPORTS.put(path, bytes);
+  await storage.put(path, bytes);
   let row;
   try {
     row = await env.DB.prepare(
@@ -212,14 +214,14 @@ async function upload(env, request, userId, kick) {
 
 export async function getMyPlusFile(env, path) {
   if (!path.startsWith(reportPrefix)) return undefined;
-  const file = await env.MYPLUS_REPORTS?.get(path);
+  const file = await myPlusReportStorage(env)?.get(path);
   return file ? new Response(file.body, { headers: { "Content-Type": "application/octet-stream" } }) :
     json({ error: "not_found" }, 404);
 }
 
 export async function removeMyPlusFile(env, path) {
-  if (path?.startsWith(reportPrefix) && env.MYPLUS_REPORTS) {
-    await env.MYPLUS_REPORTS.delete(path).catch(() => {});
+  if (path?.startsWith(reportPrefix)) {
+    await myPlusReportStorage(env)?.delete(path).catch(() => {});
   }
 }
 
@@ -262,7 +264,7 @@ export async function serveMyPlus(request, env, operations) {
   if (!identity) return json({ error: "forbidden" }, 403);
   if (route === "me" && request.method === "GET") {
     const { role, report } = identity;
-    return json(role === "manager" ? { role, report, uploads: Boolean(env.MYPLUS_REPORTS) } : { role, report });
+    return json(role === "manager" ? { role, report, uploads: Boolean(myPlusReportStorage(env)) } : { role, report });
   }
   if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
   if (route === "activation-sellers" && request.method === "GET") {
@@ -290,7 +292,7 @@ export async function serveMyPlus(request, env, operations) {
   }
   if (route === "reports" && request.method === "GET") {
     const [latest, queue] = await db.batch([
-      db.prepare("SELECT id,file_name,status,created_at,processed_at,matched_sellers FROM reports ORDER BY id DESC LIMIT 10"),
+      db.prepare("SELECT id,file_name,status,created_at,processed_at,matched_sellers,CASE WHEN status='error' THEN substr(note,1,250) END AS error FROM reports ORDER BY id DESC LIMIT 10"),
       db.prepare("SELECT COUNT(*) AS count FROM reports WHERE status='pending'"),
     ]);
     return json({ reports: latest.results, pending: queue.results[0].count });

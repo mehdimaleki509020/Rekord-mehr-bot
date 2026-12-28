@@ -62,6 +62,21 @@
         </ul>
       </nav>
       <div id="manager" hidden>
+        <details id="sales-upload" class="install" open>
+          <summary>بارگذاری فایل فروش</summary>
+          <form id="upload-form">
+            <label for="file">فایل تجمعی فروش ماه</label>
+            <small>فرمت XLSB، حداکثر ۲۰ مگابایت</small>
+            <input id="file" type="file" name="file" accept=".xlsb" required>
+            <button type="submit">بارگذاری فایل</button>
+          </form>
+          <div class="actions">
+            <button id="refresh-reports" type="button">به‌روزرسانی وضعیت</button>
+            <button id="process" type="button">پردازش فوری</button>
+          </div>
+          <p id="pending" role="status"></p>
+          <ul id="reports"></ul>
+        </details>
         <details id="user-access" class="install">
           <summary>دسترسی کاربران</summary>
           <form id="user-access-form">
@@ -89,18 +104,6 @@
           <button type="submit">گزارش فروشگاه</button>
         </form>
         <pre id="report" hidden></pre>
-        <h2>فایل فروش و پردازش</h2>
-        <form id="upload-form">
-          <label for="file">فایل فروش تجمعی (.xlsb)</label>
-          <input id="file" type="file" name="file" accept=".xlsb" required>
-          <button type="submit">بارگذاری فایل</button>
-        </form>
-        <div class="actions">
-          <button id="refresh-reports" type="button">به‌روزرسانی وضعیت</button>
-          <button id="process" type="button">پردازش فوری</button>
-        </div>
-        <p id="pending"></p>
-        <ul id="reports"></ul>
         <h2>ثبت یا تغییر سوپروایزر</h2>
         <form id="supervisor-form">
           <label for="supervisor-branch">نام دقیق فروشگاه</label>

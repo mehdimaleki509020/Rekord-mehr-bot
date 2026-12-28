@@ -9,6 +9,10 @@
     "binding": "MYPLUS_ASSETS",
     "run_worker_first": ["/myplus/api/*"]
   },
+  "durable_objects": {
+    "bindings": [{ "name": "MYPLUS_REPORT_FILES", "class_name": "MyPlusReportStore" }]
+  },
+  "migrations": [{ "tag": "myplus-report-store-v1", "new_sqlite_classes": ["MyPlusReportStore"] }],
   "triggers": { "crons": ["* * * * *"] },
   "d1_databases": [
     {
