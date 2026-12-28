@@ -28,3 +28,36 @@ pre, .metric {
 .metric { margin-block: .6rem; font-weight: bold; }
 #notice { min-height: 1.7em; }
 #reports { padding-inline-start: 1.2rem; }
+.install {
+  margin-block-start: 1rem;
+  padding: .65rem 1rem;
+  border-radius: .75rem;
+  background: #d7eee5;
+}
+.install summary { cursor: pointer; font-weight: bold; }
+.install p { margin-block: .6rem; font-size: .9rem; }
+.sections ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .5rem;
+  padding: 0;
+  margin: 0 0 1.4rem;
+  list-style: none;
+}
+.sections li {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 3.4rem;
+  padding: .4rem .65rem;
+  background: #f0f3f2;
+  color: #435951;
+  border-radius: .65rem;
+  font-size: .9rem;
+  line-height: 1.45;
+}
+.sections li[aria-current] { background: #19584a; color: white; }
+.sections small { font-size: .8rem; }
+@media (min-width: 620px) {
+  .sections ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
