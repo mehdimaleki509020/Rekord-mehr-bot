@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -62,19 +63,36 @@ test("actual worker role isolation, parity, uploads and session rotation", async
     if (session) headers.Cookie = session;
     return worker.fetch(new Request(host + "/myplus/api/" + path, { method, headers, body }), env);
   }
-  async function login(code) {
-    const result = await request("login", { method: "POST", body: JSON.stringify({ code }) });
+  async function getStaffSession(code) {
+    const result = await request("staff-login", { method: "POST", body: JSON.stringify({ code }) });
     assert.equal(result.status, 200);
     assert.match(result.headers.get("set-cookie"), /Secure; HttpOnly; SameSite=Strict/);
     return result.headers.get("set-cookie").split(";")[0];
   }
 
   assert.equal((await request("me")).status, 401);
-  assert.equal((await request("login", { method: "POST", origin: "https://another.test" })).status, 403);
+  assert.equal((await request("staff-login", { method: "POST", origin: "https://another.test" })).status, 403);
   const oldSellerCode = await issueMyPlusCode(DB, "701");
-  const seller = await login(oldSellerCode);
-  const supervisor = await login(await issueMyPlusCode(DB, "901"));
-  const manager = await login(await issueMyPlusCode(DB, "801"));
+  const oldLogin = { method: "POST", body: JSON.stringify({ code: oldSellerCode }) };
+  assert.equal((await request("login", oldLogin)).status, 404);
+  assert.equal((await request("staff-login", oldLogin)).status, 401);
+  assert.equal((await request("activate", oldLogin)).status, 401);
+  const previousSession = "f".repeat(32);
+  await DB.prepare("INSERT INTO myplus_sessions VALUES(?,'701',?)")
+    .bind(createHash("sha256").update(previousSession).digest("hex"), Math.floor(Date.now() / 1000) + 60).run();
+  assert.equal((await request("me", { session: "__Secure-myplus-operations=" + previousSession })).status, 403);
+
+  const supervisor = await getStaffSession(await issueMyPlusCode(DB, "901"));
+  const oldManagerCode = await issueMyPlusCode(DB, "801");
+  const manager = await getStaffSession(oldManagerCode);
+  const initialInvite = await (await request("activation-issue", {
+    session: manager, method: "POST", body: JSON.stringify({ sellerKey: "a:x" }),
+  })).json();
+  const sellerLogin = await request("activate", {
+    method: "POST", body: JSON.stringify({ code: initialInvite.code }),
+  });
+  assert.equal(sellerLogin.status, 200);
+  const seller = sellerLogin.headers.get("set-cookie").split(";")[0];
 
   const person = await DB.prepare("SELECT * FROM dey_people WHERE seller_key='a:x'").first();
   const actual = await request("me", { session: seller });
@@ -146,10 +164,10 @@ test("actual worker role isolation, parity, uploads and session rotation", async
 
   await DB.prepare("DELETE FROM supervisors WHERE user_id='901'").run();
   assert.equal((await request("me", { session: supervisor })).status, 403);
-  const nextCode = await issueMyPlusCode(DB, "701");
-  assert.equal((await request("me", { session: seller })).status, 401);
-  assert.equal((await request("login", { method: "POST", body: JSON.stringify({ code: oldSellerCode }) })).status, 401);
-  const nextSeller = await login(nextCode);
-  assert.equal((await request("logout", { session: nextSeller, method: "POST" })).status, 200);
-  assert.equal((await request("me", { session: nextSeller })).status, 401);
+  const nextCode = await issueMyPlusCode(DB, "801");
+  assert.equal((await request("me", { session: manager })).status, 401);
+  assert.equal((await request("staff-login", { method: "POST", body: JSON.stringify({ code: oldManagerCode }) })).status, 401);
+  const nextManager = await getStaffSession(nextCode);
+  assert.equal((await request("logout", { session: nextManager, method: "POST" })).status, 200);
+  assert.equal((await request("me", { session: nextManager })).status, 401);
 });

@@ -102,15 +102,9 @@ function showReport(id, report) {
   byId(id).hidden = false;
 }
 
-action(byId("login-form"), "submit", async () => {
-  await post("login", { code: byId("code").value });
-  byId("login-form").reset();
-  await loadAccount();
-});
 action(byId("activate-form"), "submit", async () => {
   await post("activate", { code: byId("activation-code").value });
   byId("activate-form").reset();
-  byId("activate-panel").open = false;
   await loadAccount();
 });
 action(byId("logout"), "click", async () => { await post("logout"); logoutView(); });
@@ -189,7 +183,7 @@ action(byId("seller-access-form"), "submit", async () => {
     "فعال‌سازی مای‌پلاس برای " + label,
     "لینک خصوصی: " + link,
     "کد یک‌بارمصرف: " + code,
-    "لینک و کد برای یک فعال‌سازی مشترک هستند و ۲۴ ساعت اعتبار دارند. اگر اپ را نصب کرده‌اید، کد را داخل خود اپ در بخش «فعال‌سازی با کد مدیر» وارد کنید.",
+    "لینک و کد برای یک فعال‌سازی مشترک هستند و ۲۴ ساعت اعتبار دارند. اگر اپ را نصب کرده‌اید، کد را داخل خود اپ در صفحه ورود مای‌پلاس وارد کنید.",
   ].join("\n");
   byId("activation-result").hidden = false;
 });
@@ -221,10 +215,20 @@ const activationCode = new URLSearchParams(location.hash.slice(1)).get("activate
 if (activationCode) {
   history.replaceState(null, "", location.pathname + location.search);
   logoutView();
-  byId("activate-panel").open = true;
   byId("activation-code").value = activationCode;
   byId("activation-code").focus();
 } else {
+  if (new URLSearchParams(location.search).get("staff") === "1") {
+    byId("login-title").textContent = "ورود مدیر و سوپروایزر";
+    byId("activate-panel").hidden = true;
+    const template = byId("staff-login-template");
+    template.replaceWith(template.content.cloneNode(true));
+    action(byId("staff-login-form"), "submit", async () => {
+      await post("staff-login", { code: byId("staff-code").value });
+      byId("staff-login-form").reset();
+      await loadAccount();
+    });
+  }
   loadAccount().catch(error => { if (byId("login").hidden) notice.textContent = error.message; });
 }
 
