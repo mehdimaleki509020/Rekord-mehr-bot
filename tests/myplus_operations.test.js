@@ -108,6 +108,42 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   assert.equal(queue.pending, 1);
   assert.equal(queue.reports[0].id, receipt.id);
 
+  await DB.prepare(
+    "INSERT INTO dey_people VALUES('a:new','اراک','اراک','فروشنده بدون حساب بله',600,650,12,17)"
+  ).run();
+  const sellerKey = "a:new";
+  const issueOptions = { method: "POST", body: JSON.stringify({ sellerKey }) };
+  assert.equal((await request("activation-sellers", { session: seller })).status, 403);
+  assert.equal((await request("activation-issue", { session: supervisor, ...issueOptions })).status, 403);
+  assert.equal((await request("activation-revoke", { session: seller, ...issueOptions })).status, 403);
+  const roster = await (await request("activation-sellers", { session: manager })).json();
+  assert(roster.sellers.some(row => row.seller_key === sellerKey && row.store === "اراک"));
+  assert.equal(await DB.prepare("SELECT user_id FROM dey_links WHERE seller_key=?").bind(sellerKey).first(), null);
+  const issue = () => request("activation-issue", { session: manager, ...issueOptions });
+  const activate = code => request("activate", { method: "POST", body: JSON.stringify({ code }) });
+  const firstInvite = await (await issue()).json();
+  const replacement = await issue();
+  assert.equal(replacement.status, 201);
+  const nextInvite = await replacement.json();
+  assert.equal(new URL(nextInvite.link).pathname, "/myplus/");
+  assert.equal(new URL(nextInvite.link).search, "");
+  assert.equal(new URLSearchParams(new URL(nextInvite.link).hash.slice(1)).get("activate"), nextInvite.code);
+  assert.equal((await activate(firstInvite.code)).status, 401);
+  const redeems = await Promise.all([activate(nextInvite.code), activate(nextInvite.code)]);
+  assert.deepEqual(redeems.map(response => response.status).sort(), [200, 401]);
+  const direct = redeems.find(response => response.ok).headers.get("set-cookie").split(";")[0];
+  const directProfile = await (await request("me", { session: direct })).json();
+  assert.deepEqual(directProfile, { role: "seller", report: sellerMessage({ target_m: 600, dey_m: 650 }) });
+  assert.equal((await request("network", { session: direct })).status, 403);
+  const pendingInvite = await (await issue()).json();
+  assert.equal((await request("activation-revoke", { session: manager, ...issueOptions })).status, 200);
+  assert.equal((await request("me", { session: direct })).status, 401);
+  assert.equal((await activate(pendingInvite.code)).status, 401);
+  assert.equal((await request("me", { session: seller })).status, 200);
+  const expiredInvite = await (await issue()).json();
+  await DB.prepare("UPDATE myplus_invites SET expires=0 WHERE seller_key=?").bind(sellerKey).run();
+  assert.equal((await activate(expiredInvite.code)).status, 401);
+
   await DB.prepare("DELETE FROM supervisors WHERE user_id='901'").run();
   assert.equal((await request("me", { session: supervisor })).status, 403);
   const nextCode = await issueMyPlusCode(DB, "701");

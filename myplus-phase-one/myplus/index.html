@@ -31,6 +31,15 @@
         <input id="code" name="code" type="password" dir="ltr" spellcheck="false" autocomplete="current-password" maxlength="32" required>
         <button type="submit">ورود</button>
       </form>
+      <details id="activate-panel">
+        <summary>فعال‌سازی با کد مدیر</summary>
+        <p>اگر مای‌پلاس را نصب کرده‌اید، برای ورود در خود اپ، کد یک‌بارمصرف مدیر را در همان اپ وارد کنید.</p>
+        <form id="activate-form">
+          <label for="activation-code">کد یک‌بارمصرف</label>
+          <input id="activation-code" name="activation-code" type="password" dir="ltr" spellcheck="false" autocomplete="one-time-code" maxlength="32" required>
+          <button type="submit">فعال‌سازی روی این دستگاه</button>
+        </form>
+      </details>
     </section>
     <section id="account" hidden>
       <nav class="sections" aria-label="بخش‌های مای‌پلاس">
@@ -44,6 +53,23 @@
       <h1 id="title"></h1>
       <div id="personal"></div>
       <div id="manager" hidden>
+        <details id="seller-access" class="install">
+          <summary>دسترسی فروشندگان</summary>
+          <form id="seller-access-form">
+            <label for="access-seller">فروشنده و شعبه</label>
+            <select id="access-seller" required>
+              <option value="">انتخاب فروشنده</option>
+            </select>
+            <button type="submit">صدور لینک و کد فعال‌سازی</button>
+            <button id="revoke-access" type="button" class="secondary">لغو دسترسی فعال‌شده از پنل</button>
+          </form>
+          <p>صدور کد تازه، کد قبلیِ استفاده‌نشده را باطل می‌کند. برای خروج گوشی قبلی، ابتدا دسترسی را لغو کنید.</p>
+          <div id="activation-result" hidden>
+            <label for="activation-message">پیام خصوصی برای فروشنده</label>
+            <textarea id="activation-message" rows="6" readonly></textarea>
+            <button id="copy-activation" type="button">کپی پیام</button>
+          </div>
+        </details>
         <div class="actions">
           <button data-report="network">گزارش شبکه</button>
           <button data-report="winners">مشمولان پاداش</button>
