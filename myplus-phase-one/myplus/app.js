@@ -5,7 +5,7 @@ const errors = {
   unauthenticated: "لطفاً دوباره وارد شوید.",
   invalid_code: "کد ورود معتبر نیست.",
   invalid_activation: "این کد فعال‌سازی نامعتبر، استفاده‌شده یا منقضی است. از مدیر کد تازه بگیرید.",
-  seller_unavailable: "این فروشنده در فهرست فعلی فروش موجود نیست.",
+  activation_account_unavailable: "این حساب در فهرست فعلی کاربران موجود نیست.",
   forbidden: "دسترسی این حساب به این بخش مجاز نیست.",
   invalid_file: "فایل فروش معتبر با پسوند XLSB انتخاب کنید.",
   file_too_large: "حجم فایل باید حداکثر ۲۰ مگابایت باشد.",
@@ -31,8 +31,8 @@ function logoutView() {
   byId("supervisor-result").textContent = "";
   byId("supervisor-result").hidden = true;
   byId("confirm-supervisor").hidden = true;
-  byId("seller-access").open = false;
-  byId("access-seller").replaceChildren(new Option("انتخاب فروشنده", ""));
+  byId("user-access").open = false;
+  byId("access-user").replaceChildren(new Option("انتخاب کاربر", ""));
   clearActivationMessage();
   confirmation = null;
 }
@@ -151,36 +151,47 @@ function clearActivationMessage() {
   byId("activation-result").hidden = true;
 }
 
-byId("seller-access").addEventListener("toggle", async event => {
+byId("user-access").addEventListener("toggle", async event => {
   if (!event.currentTarget.open) {
     clearActivationMessage();
     return;
   }
-  const select = byId("access-seller");
+  const select = byId("access-user");
   const previous = select.value;
   select.disabled = true;
   try {
-    const { sellers } = await api("activation-sellers");
-    select.replaceChildren(new Option("انتخاب فروشنده", ""), ...sellers.map(seller =>
-      new Option(seller.seller_name + " · " + seller.store, seller.seller_key)));
+    const { sellers, supervisors } = await api("activation-sellers");
+    const groups = [
+      ["فروشندگان", "seller", sellers, "seller_name", "seller_key"],
+      ["سوپروایزرها", "supervisor", supervisors, "display_name", "user_id"],
+    ];
+    select.replaceChildren(new Option("انتخاب کاربر", ""), ...groups.map(([label, role, users, name, key]) => {
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const user of users) {
+        group.append(new Option((user[name] || label) + " · " + user.store, JSON.stringify({ role, key: user[key] })));
+      }
+      return group;
+    }));
     select.value = previous;
     if (!select.value) select.selectedIndex = 0;
   } catch (error) {
     notice.textContent = error.message;
   } finally { select.disabled = false; }
 });
-byId("access-seller").addEventListener("change", clearActivationMessage);
+byId("access-user").addEventListener("change", clearActivationMessage);
 
-action(byId("seller-access-form"), "submit", async () => {
-  const select = byId("access-seller");
+action(byId("user-access-form"), "submit", async () => {
+  const select = byId("access-user");
   if (select.disabled || !select.value) return;
-  const sellerKey = select.value;
+  const selection = select.value;
+  const target = JSON.parse(selection);
   const label = select.selectedOptions[0].textContent;
   clearActivationMessage();
-  const { link, code } = await post("activation-issue", { sellerKey });
-  if (!byId("seller-access").open || select.value !== sellerKey) return;
+  const { link, code } = await post("activation-issue", target);
+  if (!byId("user-access").open || select.value !== selection) return;
   byId("activation-message").value = [
-    "فعال‌سازی مای‌پلاس برای " + label,
+    "فعال‌سازی مای‌پلاس برای " + label + (target.role === "supervisor" ? " (سوپروایزر)" : " (فروشنده)"),
     "لینک خصوصی: " + link,
     "کد یک‌بارمصرف: " + code,
     "لینک و کد برای یک فعال‌سازی مشترک هستند و ۲۴ ساعت اعتبار دارند. اگر اپ را نصب کرده‌اید، کد را داخل خود اپ در صفحه ورود مای‌پلاس وارد کنید.",
@@ -188,15 +199,15 @@ action(byId("seller-access-form"), "submit", async () => {
   byId("activation-result").hidden = false;
 });
 action(byId("revoke-access"), "click", async () => {
-  const select = byId("access-seller");
+  const select = byId("access-user");
   if (select.disabled || !select.value) {
-    notice.textContent = "فروشنده را انتخاب کنید.";
+    notice.textContent = "کاربر را انتخاب کنید.";
     return;
   }
   const label = select.selectedOptions[0].textContent;
   if (!window.confirm("لینک و ورودهای فعال‌شده از پنل برای «" + label + "» لغو شود؟")) return;
   clearActivationMessage();
-  await post("activation-revoke", { sellerKey: select.value });
+  await post("activation-revoke", JSON.parse(select.value));
   notice.textContent = "دسترسی فعال‌شده از پنل لغو شد.";
 });
 action(byId("copy-activation"), "click", async () => {
@@ -219,7 +230,7 @@ if (activationCode) {
   byId("activation-code").focus();
 } else {
   if (new URLSearchParams(location.search).get("staff") === "1") {
-    byId("login-title").textContent = "ورود مدیر و سوپروایزر";
+    byId("login-title").textContent = "ورود مدیر";
     byId("activate-panel").hidden = true;
     const template = byId("staff-login-template");
     template.replaceWith(template.content.cloneNode(true));

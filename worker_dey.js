@@ -1,4 +1,4 @@
-import { getMyPlusFile, initializeMyPlus, issueMyPlusCode, myPlusSellerKey, removeMyPlusFile, serveMyPlus } from "./myplus-operations.js";
+import { getMyPlusFile, initializeMyPlus, issueMyPlusCode, myPlusSellerKey, myPlusSupervisorId, removeMyPlusFile, serveMyPlus } from "./myplus-operations.js";
 import { sellerBonus, supervisorBonus } from "./dey_rules.js";
 import { freezeAutumn, applyAutumn, signature } from "./dey_baseline.js";
 
@@ -389,15 +389,17 @@ async function myPlusIdentity(env, userId) {
     const person = await env.DB.prepare("SELECT * FROM dey_people WHERE seller_key=?").bind(sellerKey).first();
     return person ? { role: "seller", report: sellerMessage(person) } : null;
   }
-  if (await admin(env, { id: userId })) return { role: "manager" };
-  const supervisor = await supervisorOf(env, userId);
-  if (supervisor) return { role: "supervisor", report: await branchStatus(env, supervisor.store) };
-  return null;
+  const supervisorId = myPlusSupervisorId(userId);
+  if (supervisorId !== null) {
+    const supervisor = await supervisorOf(env, supervisorId);
+    return supervisor ? { role: "supervisor", report: await branchStatus(env, supervisor.store) } : null;
+  }
+  return (await admin(env, { id: userId })) ? { role: "manager" } : null;
 }
 
 const myPlusOperations = {
   identity: myPlusIdentity,
-  staff: async (env, userId) => await admin(env, { id: userId }) || Boolean(await supervisorOf(env, userId)),
+  staff: (env, userId) => admin(env, { id: userId }),
   network: networkStatus,
   winners: winnersStatus,
   branch: branchStatus,
@@ -560,10 +562,10 @@ async function hook(request, env) {
   if (env.MYPLUS_ASSETS && text === "کد مای پلاس") {
     if (message.chat?.type !== "private" || String(chat) !== String(user.id)) {
       await send(env, chat, "برای دریافت کد مای‌پلاس، در گفت‌وگوی خصوصی ربات بنویسید «کد مای پلاس».");
-    } else if (isAdmin || sup) {
+    } else if (isAdmin) {
       const code = await issueMyPlusCode(env.DB, String(user.id));
       const app = new URL("/myplus/?staff=1", request.url);
-      await send(env, chat, "کد ورود مدیر یا سوپروایزر به مای‌پلاس\n" + code + "\n" + app.href +
+      await send(env, chat, "کد ورود مدیر به مای‌پلاس\n" + code + "\n" + app.href +
         "\nاین کد را محرمانه نگه دارید. دریافت کد تازه، کد و نشست‌های قبلی را باطل می‌کند.");
     } else {
       await send(env, chat, "برای ورود به مای‌پلاس، کد یک‌بارمصرف فعال‌سازی را از مدیر طرح دریافت کنید.");
