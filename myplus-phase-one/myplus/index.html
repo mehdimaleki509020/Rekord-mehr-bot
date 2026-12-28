@@ -3,18 +3,25 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#e9f4f0">
+  <meta name="theme-color" content="#191744">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="مای‌پلاس">
   <link rel="manifest" href="./myplus.webmanifest">
-  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./app-icon-192.png">
+  <link rel="icon" type="image/png" href="./app-icon-192.png">
   <title>مای‌پلاس | انتخاب من</title>
   <link rel="stylesheet" href="./app.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
   <main>
-    <header><span class="mark">My+</span><span>مای‌پلاس</span><button id="logout" hidden>خروج</button></header>
+    <header class="topbar">
+      <div class="brand">
+        <img src="./app-icon-192.png" width="50" height="50" alt="">
+        <div><strong>مای‌پلاس</strong><span>انتخاب من</span></div>
+      </div>
+      <button id="logout" class="secondary" hidden>خروج</button>
+    </header>
     <details id="install" class="install">
       <summary>نصب مای‌پلاس</summary>
       <p>اگر لینک را در بله باز کرده‌اید، از منوی آن «باز کردن در مرورگر» را انتخاب کنید.</p>
@@ -24,6 +31,7 @@
     </details>
     <p id="notice" role="status"></p>
     <section id="login" hidden>
+      <div class="login-icon" aria-hidden="true">↗</div>
       <h1 id="login-title">ورود به مای‌پلاس</h1>
       <div id="activate-panel">
         <p>کد یک‌بارمصرفی را که مدیر برایتان فرستاده، وارد کنید.</p>
@@ -42,16 +50,16 @@
       </template>
     </section>
     <section id="account" hidden>
-      <nav class="sections" aria-label="بخش‌های مای‌پلاس">
-        <ul>
-          <li aria-current="page"><strong>عملکرد ماه</strong></li>
-          <li><span>مربی متنی</span><small>به‌زودی</small></li>
-          <li><span>مربی صوتی</span><small>به‌زودی</small></li>
-          <li><span>آموزش و بانک دانش</span><small>به‌زودی</small></li>
-        </ul>
-      </nav>
       <h1 id="title"></h1>
       <div id="personal"></div>
+      <nav class="sections" aria-label="بخش‌های مای‌پلاس">
+        <ul>
+          <li aria-current="page"><span class="section-icon" aria-hidden="true">▥</span><strong>عملکرد ماه</strong></li>
+          <li><span class="section-icon" aria-hidden="true">…</span><span>مربی متنی</span><small>به‌زودی</small></li>
+          <li><span class="section-icon" aria-hidden="true">∿</span><span>مربی صوتی</span><small>به‌زودی</small></li>
+          <li><span class="section-icon" aria-hidden="true">▤</span><span>آموزش و بانک دانش</span><small>به‌زودی</small></li>
+        </ul>
+      </nav>
       <div id="manager" hidden>
         <details id="user-access" class="install">
           <summary>دسترسی کاربران</summary>

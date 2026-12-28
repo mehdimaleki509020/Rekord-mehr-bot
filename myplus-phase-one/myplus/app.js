@@ -76,13 +76,29 @@ async function loadAccount() {
     byId("upload-form").hidden = !uploads;
     return loadReports();
   }
-  const values = role === "seller" ? report.split("\n") : [report];
-  byId("personal").replaceChildren(...values.map(value => {
-    const item = document.createElement(role === "seller" ? "p" : "pre");
-    item.className = "metric";
-    item.textContent = value;
-    return item;
-  }));
+  const personal = byId("personal");
+  const totals = role === "seller"
+    ? report.split("\n").map(line => line.match(/(تارگت شخصی|فروش تاکنون):\s*(.+)$/u))
+    : [];
+  if (totals.length === 2 && totals.every(Boolean)) {
+    const metrics = document.createElement("dl");
+    metrics.className = "metrics";
+    for (const [, title, value] of totals) {
+      const card = document.createElement("div");
+      if (title === "فروش تاکنون") card.className = "sales";
+      const label = document.createElement("dt");
+      label.textContent = title;
+      const amount = document.createElement("dd");
+      amount.textContent = value;
+      card.append(label, amount);
+      metrics.append(card);
+    }
+    personal.replaceChildren(metrics);
+    return;
+  }
+  const details = document.createElement("pre");
+  details.textContent = report;
+  personal.replaceChildren(details);
 }
 
 function action(element, event, work) {
