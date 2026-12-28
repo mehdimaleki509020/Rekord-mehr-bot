@@ -1,5 +1,7 @@
 const cookieName = "__Secure-myplus-operations";
 const sessionSeconds = 30 * 24 * 60 * 60;
+const activationSeconds = 24 * 60 * 60;
+const sellerPrefix = "myplus-seller:";
 const uploadLimit = 20 * 1024 * 1024;
 const codePattern = /^[a-f0-9]{32}$/;
 const reportPrefix = "myplus/";
@@ -16,6 +18,12 @@ const hash = value => digest(new TextEncoder().encode(value));
 const randomCode = () => hex(crypto.getRandomValues(new Uint8Array(16)));
 const now = () => Math.floor(Date.now() / 1000);
 
+const sellerAccount = sellerKey => sellerPrefix + sellerKey;
+
+export function myPlusSellerKey(userId) {
+  return userId.startsWith(sellerPrefix) ? userId.slice(sellerPrefix.length) : null;
+}
+
 function cookie(value, age) {
   return cookieName + "=" + value + "; Path=/myplus/api/; Max-Age=" + age +
     "; Secure; HttpOnly; SameSite=Strict";
@@ -31,6 +39,7 @@ export async function initializeMyPlus(db) {
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_accounts(user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_sessions(session_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS myplus_invites(seller_key TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, issued_by TEXT NOT NULL, used_session TEXT)"),
     db.prepare("CREATE INDEX IF NOT EXISTS myplus_sessions_user ON myplus_sessions(user_id)"),
     db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS myplus_active_upload ON reports(file_id) WHERE file_id LIKE 'myplus:%' AND status IN ('pending','processing','done')"),
   ]);
@@ -79,6 +88,60 @@ async function login(db, request) {
   ).bind(await hash(session), now() + sessionSeconds, await hash(code)).run();
   if (!result.meta.changes) return json({ error: "invalid_code" }, 401);
   await db.prepare("DELETE FROM myplus_sessions WHERE expires<=?").bind(now()).run();
+  return json({ ok: true }, 200, cookie(session, sessionSeconds));
+}
+
+async function changeSellerAccess(db, request, managerId, revoke) {
+  const body = await readBody(request, 2048);
+  if (!body) return json({ error: "invalid_input" }, 400);
+  const sellerKey = JSON.parse(await body.text())?.sellerKey;
+  if (typeof sellerKey !== "string" || !sellerKey || sellerKey.length > 512) {
+    return json({ error: "invalid_input" }, 400);
+  }
+  if (revoke) {
+    await db.batch([
+      db.prepare("DELETE FROM myplus_invites WHERE seller_key=?").bind(sellerKey),
+      db.prepare("DELETE FROM myplus_sessions WHERE user_id=?").bind(sellerAccount(sellerKey)),
+    ]);
+    return json({ ok: true });
+  }
+  const code = randomCode();
+  const expires = now() + activationSeconds;
+  const issued = await db.prepare(
+    "INSERT INTO myplus_invites(seller_key,code_hash,expires,issued_by) " +
+    "SELECT seller_key,?,?,? FROM dey_people WHERE seller_key=? " +
+    "ON CONFLICT(seller_key) DO UPDATE SET code_hash=excluded.code_hash,expires=excluded.expires," +
+    "issued_by=excluded.issued_by,used_session=NULL RETURNING seller_key"
+  ).bind(await hash(code), expires, managerId, sellerKey).first();
+  if (!issued) return json({ error: "seller_unavailable" }, 404);
+  const link = new URL("/myplus/", request.url);
+  link.hash = new URLSearchParams({ activate: code }).toString();
+  return json({ code, link: link.href, expires }, 201);
+}
+
+async function activate(db, request) {
+  const body = await readBody(request, 256);
+  if (!body) return json({ error: "invalid_activation" }, 400);
+  const input = JSON.parse(await body.text());
+  const code = typeof input?.code === "string" ? input.code.trim().toLowerCase() : "";
+  if (!codePattern.test(code)) return json({ error: "invalid_activation" }, 401);
+
+  const session = randomCode();
+  const sessionHash = await hash(session);
+  const current = now();
+  // D1 batches are transactional. Only the request that consumes the code creates a session.
+  const [, created] = await db.batch([
+    db.prepare(
+      "UPDATE myplus_invites SET used_session=? WHERE code_hash=? AND expires>? AND used_session IS NULL " +
+      "AND EXISTS (SELECT 1 FROM dey_people p WHERE p.seller_key=myplus_invites.seller_key)"
+    ).bind(sessionHash, await hash(code), current),
+    db.prepare(
+      "INSERT INTO myplus_sessions(session_hash,user_id,expires) SELECT ?,?||seller_key,? " +
+      "FROM myplus_invites WHERE used_session=?"
+    ).bind(sessionHash, sellerPrefix, current + sessionSeconds, sessionHash),
+    db.prepare("DELETE FROM myplus_sessions WHERE expires<=?").bind(current),
+  ]);
+  if (!created.meta.changes) return json({ error: "invalid_activation" }, 401);
   return json({ ok: true }, 200, cookie(session, sessionSeconds));
 }
 
@@ -150,6 +213,13 @@ export async function serveMyPlus(request, env, operations) {
       throw error;
     }
   }
+  if (route === "activate" && request.method === "POST") {
+    try { return await activate(db, request); }
+    catch (error) {
+      if (error instanceof SyntaxError) return json({ error: "invalid_activation" }, 400);
+      throw error;
+    }
+  }
   const session = request.headers.get("Cookie")?.split(";").map(value => value.trim())
     .find(value => value.startsWith(cookieName + "="))?.slice(cookieName.length + 1);
   if (!codePattern.test(session ?? "")) return json({ error: "unauthenticated" }, 401);
@@ -170,6 +240,19 @@ export async function serveMyPlus(request, env, operations) {
     return json(role === "manager" ? { role, report, uploads: Boolean(env.MYPLUS_REPORTS) } : { role, report });
   }
   if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
+  if (route === "activation-sellers" && request.method === "GET") {
+    const { results } = await db.prepare(
+      "SELECT seller_key,seller_name,store FROM dey_people ORDER BY store,seller_name,seller_key"
+    ).all();
+    return json({ sellers: results });
+  }
+  if ((route === "activation-issue" || route === "activation-revoke") && request.method === "POST") {
+    try { return await changeSellerAccess(db, request, userId, route === "activation-revoke"); }
+    catch (error) {
+      if (error instanceof SyntaxError) return json({ error: "invalid_input" }, 400);
+      throw error;
+    }
+  }
   if (route === "network" && request.method === "GET") return json({ report: await operations.network(env) });
   if (route === "winners" && request.method === "GET") {
     return json({ report: (await operations.winners(env)).join("\n\n") });

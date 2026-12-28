@@ -4,6 +4,8 @@ const roles = { seller: "عملکرد ماه من", supervisor: "عملکرد م
 const errors = {
   unauthenticated: "لطفاً دوباره وارد شوید.",
   invalid_code: "کد ورود معتبر نیست.",
+  invalid_activation: "این کد فعال‌سازی نامعتبر، استفاده‌شده یا منقضی است. از مدیر کد تازه بگیرید.",
+  seller_unavailable: "این فروشنده در فهرست فعلی فروش موجود نیست.",
   forbidden: "دسترسی این حساب به این بخش مجاز نیست.",
   invalid_file: "فایل فروش معتبر با پسوند XLSB انتخاب کنید.",
   file_too_large: "حجم فایل باید حداکثر ۲۰ مگابایت باشد.",
@@ -29,6 +31,9 @@ function logoutView() {
   byId("supervisor-result").textContent = "";
   byId("supervisor-result").hidden = true;
   byId("confirm-supervisor").hidden = true;
+  byId("seller-access").open = false;
+  byId("access-seller").replaceChildren(new Option("انتخاب فروشنده", ""));
+  clearActivationMessage();
   confirmation = null;
 }
 
@@ -36,7 +41,7 @@ async function api(endpoint, options) {
   const response = await fetch("./api/" + endpoint, { cache: "no-store", ...options });
   const result = await response.json();
   if (!response.ok) {
-    if (result.error === "unauthenticated") logoutView();
+    if (result.error === "unauthenticated" || (endpoint === "me" && result.error === "forbidden")) logoutView();
     throw new Error(errors[result.error] || "درخواست انجام نشد. دوباره تلاش کنید.");
   }
   return result;
@@ -102,6 +107,12 @@ action(byId("login-form"), "submit", async () => {
   byId("login-form").reset();
   await loadAccount();
 });
+action(byId("activate-form"), "submit", async () => {
+  await post("activate", { code: byId("activation-code").value });
+  byId("activate-form").reset();
+  byId("activate-panel").open = false;
+  await loadAccount();
+});
 action(byId("logout"), "click", async () => { await post("logout"); logoutView(); });
 for (const button of document.querySelectorAll("[data-report]")) {
   action(button, "click", async () => showReport("report", (await api(button.dataset.report)).report));
@@ -141,9 +152,81 @@ action(byId("confirm-supervisor"), "click", async () => {
   showReport("supervisor-result", report);
 });
 
-loadAccount().catch(error => {
-  if (byId("login").hidden) notice.textContent = error.message;
+function clearActivationMessage() {
+  byId("activation-message").value = "";
+  byId("activation-result").hidden = true;
+}
+
+byId("seller-access").addEventListener("toggle", async event => {
+  if (!event.currentTarget.open) {
+    clearActivationMessage();
+    return;
+  }
+  const select = byId("access-seller");
+  const previous = select.value;
+  select.disabled = true;
+  try {
+    const { sellers } = await api("activation-sellers");
+    select.replaceChildren(new Option("انتخاب فروشنده", ""), ...sellers.map(seller =>
+      new Option(seller.seller_name + " · " + seller.store, seller.seller_key)));
+    select.value = previous;
+    if (!select.value) select.selectedIndex = 0;
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally { select.disabled = false; }
 });
+byId("access-seller").addEventListener("change", clearActivationMessage);
+
+action(byId("seller-access-form"), "submit", async () => {
+  const select = byId("access-seller");
+  if (select.disabled || !select.value) return;
+  const sellerKey = select.value;
+  const label = select.selectedOptions[0].textContent;
+  clearActivationMessage();
+  const { link, code } = await post("activation-issue", { sellerKey });
+  if (!byId("seller-access").open || select.value !== sellerKey) return;
+  byId("activation-message").value = [
+    "فعال‌سازی مای‌پلاس برای " + label,
+    "لینک خصوصی: " + link,
+    "کد یک‌بارمصرف: " + code,
+    "لینک و کد برای یک فعال‌سازی مشترک هستند و ۲۴ ساعت اعتبار دارند. اگر اپ را نصب کرده‌اید، کد را داخل خود اپ در بخش «فعال‌سازی با کد مدیر» وارد کنید.",
+  ].join("\n");
+  byId("activation-result").hidden = false;
+});
+action(byId("revoke-access"), "click", async () => {
+  const select = byId("access-seller");
+  if (select.disabled || !select.value) {
+    notice.textContent = "فروشنده را انتخاب کنید.";
+    return;
+  }
+  const label = select.selectedOptions[0].textContent;
+  if (!window.confirm("لینک و ورودهای فعال‌شده از پنل برای «" + label + "» لغو شود؟")) return;
+  clearActivationMessage();
+  await post("activation-revoke", { sellerKey: select.value });
+  notice.textContent = "دسترسی فعال‌شده از پنل لغو شد.";
+});
+action(byId("copy-activation"), "click", async () => {
+  const message = byId("activation-message");
+  try {
+    await navigator.clipboard.writeText(message.value);
+    notice.textContent = "پیام کپی شد.";
+  } catch {
+    message.focus();
+    message.select();
+    notice.textContent = "متن انتخاب شد. آن را کپی کنید.";
+  }
+});
+
+const activationCode = new URLSearchParams(location.hash.slice(1)).get("activate");
+if (activationCode) {
+  history.replaceState(null, "", location.pathname + location.search);
+  logoutView();
+  byId("activate-panel").open = true;
+  byId("activation-code").value = activationCode;
+  byId("activation-code").focus();
+} else {
+  loadAccount().catch(error => { if (byId("login").hidden) notice.textContent = error.message; });
+}
 
 const installed = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
 byId("install").hidden = Boolean(installed);

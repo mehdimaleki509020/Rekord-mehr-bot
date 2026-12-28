@@ -61,3 +61,17 @@ pre, .metric {
 @media (min-width: 620px) {
   .sections ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+select, textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #9dbbb4;
+  border-radius: .65rem;
+  padding: .5rem .75rem;
+  font: inherit;
+  color: inherit;
+  background: white;
+}
+textarea { display: block; margin-block: .4rem; resize: vertical; }
+.secondary { background: white; color: #19584a; }
+#activate-panel { margin-block-start: 1.2rem; }
+#activate-panel summary { cursor: pointer; font-weight: bold; }
