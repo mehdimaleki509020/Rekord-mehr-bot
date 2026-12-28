@@ -12,9 +12,10 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "myplus-phone-preview" }
   ],
-  "r2_buckets": [
-    { "binding": "MYPLUS_REPORTS", "bucket_name": "myplus-phone-preview-uploads" }
-  ],
+  "durable_objects": {
+    "bindings": [{ "name": "MYPLUS_REPORT_FILES", "class_name": "MyPlusReportStore" }]
+  },
+  "migrations": [{ "tag": "myplus-report-store-v1", "new_sqlite_classes": ["MyPlusReportStore"] }],
   "vars": {
     "ADMIN_IDS": "801"
   }
