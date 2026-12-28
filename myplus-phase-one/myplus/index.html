@@ -60,14 +60,14 @@
             <select id="access-user" required>
               <option value="">انتخاب کاربر</option>
             </select>
-            <button type="submit">صدور لینک و کد فعال‌سازی</button>
+            <button type="submit">صدور کد فعال‌سازی</button>
             <button id="revoke-access" type="button" class="secondary">لغو دسترسی فعال‌شده از پنل</button>
           </form>
           <p>صدور کد تازه، کد قبلیِ استفاده‌نشده را باطل می‌کند. برای خروج گوشی قبلی، ابتدا دسترسی را لغو کنید.</p>
           <div id="activation-result" hidden>
-            <label for="activation-message">پیام خصوصی فعال‌سازی</label>
-            <textarea id="activation-message" rows="6" readonly></textarea>
-            <button id="copy-activation" type="button">کپی پیام</button>
+            <label for="issued-code">کد یک‌بارمصرف</label>
+            <input id="issued-code" dir="ltr" spellcheck="false" autocomplete="off" readonly>
+            <button id="copy-activation" type="button">کپی کد</button>
           </div>
         </details>
         <div class="actions">
