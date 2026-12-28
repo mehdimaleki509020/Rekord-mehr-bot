@@ -167,7 +167,7 @@ export async function serveMyPlus(request, env, operations) {
   if (!identity) return json({ error: "forbidden" }, 403);
   if (route === "me" && request.method === "GET") {
     const { role, report } = identity;
-    return json({ role, report });
+    return json(role === "manager" ? { role, report, uploads: Boolean(env.MYPLUS_REPORTS) } : { role, report });
   }
   if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
   if (route === "network" && request.method === "GET") return json({ report: await operations.network(env) });

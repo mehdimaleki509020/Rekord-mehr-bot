@@ -1,6 +1,6 @@
 const byId = id => document.getElementById(id);
 const notice = byId("notice");
-const roles = { seller: "وضعیت من", supervisor: "تیم من", manager: "مدیریت طرح" };
+const roles = { seller: "عملکرد ماه من", supervisor: "عملکرد ماه تیم", manager: "عملکرد ماه شبکه" };
 const errors = {
   unauthenticated: "لطفاً دوباره وارد شوید.",
   invalid_code: "کد ورود معتبر نیست.",
@@ -61,13 +61,16 @@ async function loadReports() {
 }
 
 async function loadAccount() {
-  const { role, report } = await api("me");
+  const { role, report, uploads } = await api("me");
   byId("login").hidden = true;
   byId("account").hidden = false;
   byId("logout").hidden = false;
   byId("title").textContent = roles[role];
   byId("manager").hidden = role !== "manager";
-  if (role === "manager") return loadReports();
+  if (role === "manager") {
+    byId("upload-form").hidden = !uploads;
+    return loadReports();
+  }
   const values = role === "seller" ? report.split("\n") : [report];
   byId("personal").replaceChildren(...values.map(value => {
     const item = document.createElement(role === "seller" ? "p" : "pre");
@@ -141,3 +144,25 @@ action(byId("confirm-supervisor"), "click", async () => {
 loadAccount().catch(error => {
   if (byId("login").hidden) notice.textContent = error.message;
 });
+
+const installed = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
+byId("install").hidden = Boolean(installed);
+
+let installPrompt;
+window.addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  installPrompt = event;
+  byId("install-native").hidden = false;
+});
+window.addEventListener("appinstalled", () => { byId("install").hidden = true; });
+action(byId("install-native"), "click", async () => {
+  if (!installPrompt) return;
+  await installPrompt.prompt();
+  const outcome = await installPrompt.userChoice;
+  installPrompt = undefined;
+  byId("install-native").hidden = true;
+  if (outcome.outcome === "accepted") byId("install").hidden = true;
+});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}

@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#e9f4f0">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="مای‌پلاس">
+  <link rel="manifest" href="./myplus.webmanifest">
+  <link rel="apple-touch-icon" href="./icon-192.png">
   <title>مای‌پلاس | انتخاب من</title>
   <link rel="stylesheet" href="./app.css">
   <script type="module" src="./app.js"></script>
@@ -11,6 +15,13 @@
 <body>
   <main>
     <header><span class="mark">My+</span><span>مای‌پلاس</span><button id="logout" hidden>خروج</button></header>
+    <details id="install" class="install">
+      <summary>نصب مای‌پلاس</summary>
+      <p>اگر لینک را در بله باز کرده‌اید، از منوی آن «باز کردن در مرورگر» را انتخاب کنید.</p>
+      <p><b>اندروید (Chrome)</b> · از منوی سه‌نقطه «نصب برنامه» یا «افزودن به صفحه اصلی» را بزنید.</p>
+      <p><b>آیفون (Safari)</b> · «اشتراک‌گذاری» و سپس «افزودن به صفحه اصلی» را بزنید.</p>
+      <button id="install-native" type="button" hidden>نصب روی گوشی</button>
+    </details>
     <p id="notice" role="status"></p>
     <section id="login" hidden>
       <h1>ورود به مای‌پلاس</h1>
@@ -22,6 +33,14 @@
       </form>
     </section>
     <section id="account" hidden>
+      <nav class="sections" aria-label="بخش‌های مای‌پلاس">
+        <ul>
+          <li aria-current="page"><strong>عملکرد ماه</strong></li>
+          <li><span>مربی متنی</span><small>به‌زودی</small></li>
+          <li><span>مربی صوتی</span><small>به‌زودی</small></li>
+          <li><span>آموزش و بانک دانش</span><small>به‌زودی</small></li>
+        </ul>
+      </nav>
       <h1 id="title"></h1>
       <div id="personal"></div>
       <div id="manager" hidden>
