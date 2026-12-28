@@ -82,9 +82,27 @@ test("actual worker role isolation, parity, uploads and session rotation", async
     .bind(createHash("sha256").update(previousSession).digest("hex"), Math.floor(Date.now() / 1000) + 60).run();
   assert.equal((await request("me", { session: "__Secure-myplus-operations=" + previousSession })).status, 403);
 
-  const supervisor = await getStaffSession(await issueMyPlusCode(DB, "901"));
+  const legacySupervisorCode = await issueMyPlusCode(DB, "901");
+  assert.equal((await request("staff-login", {
+    method: "POST", body: JSON.stringify({ code: legacySupervisorCode }),
+  })).status, 401);
   const oldManagerCode = await issueMyPlusCode(DB, "801");
   const manager = await getStaffSession(oldManagerCode);
+  const supervisorOptions = {
+    session: manager, method: "POST", body: JSON.stringify({ role: "supervisor", key: "901" }),
+  };
+  const missingSupervisor = await request("activation-issue", {
+    ...supervisorOptions, body: JSON.stringify({ role: "supervisor", key: "702" }),
+  });
+  assert.equal(missingSupervisor.status, 404);
+  const supervisorInviteResponse = await request("activation-issue", supervisorOptions);
+  assert.equal(supervisorInviteResponse.status, 201);
+  const supervisorInvite = await supervisorInviteResponse.json();
+  const supervisorLogin = await request("activate", {
+    method: "POST", body: JSON.stringify({ code: supervisorInvite.code }),
+  });
+  assert.equal(supervisorLogin.status, 200);
+  const supervisor = supervisorLogin.headers.get("set-cookie").split(";")[0];
   const initialInvite = await (await request("activation-issue", {
     session: manager, method: "POST", body: JSON.stringify({ sellerKey: "a:x" }),
   })).json();
@@ -136,6 +154,11 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   assert.equal((await request("activation-revoke", { session: seller, ...issueOptions })).status, 403);
   const roster = await (await request("activation-sellers", { session: manager })).json();
   assert(roster.sellers.some(row => row.seller_key === sellerKey && row.store === "اراک"));
+  assert.deepEqual(roster.supervisors, [{ user_id: "901", store: "اراک", display_name: "سرپرست اول" }]);
+  assert.equal((await request("network", { session: supervisor })).status, 403);
+  assert.equal((await request("activate", {
+    method: "POST", body: JSON.stringify({ code: supervisorInvite.code }),
+  })).status, 401);
   assert.equal(await DB.prepare("SELECT user_id FROM dey_links WHERE seller_key=?").bind(sellerKey).first(), null);
   const issue = () => request("activation-issue", { session: manager, ...issueOptions });
   const activate = code => request("activate", { method: "POST", body: JSON.stringify({ code }) });
@@ -162,8 +185,12 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   await DB.prepare("UPDATE myplus_invites SET expires=0 WHERE seller_key=?").bind(sellerKey).run();
   assert.equal((await activate(expiredInvite.code)).status, 401);
 
+  const pendingSupervisor = await (await request("activation-issue", supervisorOptions)).json();
   await DB.prepare("DELETE FROM supervisors WHERE user_id='901'").run();
   assert.equal((await request("me", { session: supervisor })).status, 403);
+  assert.equal((await activate(pendingSupervisor.code)).status, 401);
+  assert.equal((await request("activation-revoke", supervisorOptions)).status, 200);
+  assert.equal((await request("me", { session: supervisor })).status, 401);
   const nextCode = await issueMyPlusCode(DB, "801");
   assert.equal((await request("me", { session: manager })).status, 401);
   assert.equal((await request("staff-login", { method: "POST", body: JSON.stringify({ code: oldManagerCode }) })).status, 401);
