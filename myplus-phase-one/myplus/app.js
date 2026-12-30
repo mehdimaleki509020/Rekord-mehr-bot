@@ -115,7 +115,11 @@ async function loadAccount() {
   byId("supervisor-questions").hidden = role !== "supervisor";
   byId("performance-date").textContent = Number.isInteger(reportDay) && reportDay >= 1 && reportDay <= 30
     ? "تا " + format.format(reportDay) + " دی" : "";
-  selectCoachTab(false);
+  byId("training-section").hidden = !hasCoach;
+  byId("training-practice").textContent = role === "supervisor"
+    ? "تمرین تیمی: در جلسه کوتاه امروز یکی از این موقعیت‌ها را با تیم اجرا کنید. یک نفر مشتری باشد و یک نفر فروشنده."
+    : "تمرین امروز: در یک گفت‌وگوی واقعی، با سؤال پیشنهادی شروع کنید و دو گزینه متناسب با پاسخ مشتری نشان بدهید.";
+  selectAccountSection("performance");
   byId("sales-upload").hidden = !canAccessUploads;
   if (canAccessUploads) {
     byId("personal").replaceChildren();
@@ -159,14 +163,18 @@ function action(element, event, work) {
   });
 }
 
-function selectCoachTab(show) {
-  byId("title").textContent = show ? "مربی من" : roles[accountRole];
+function selectAccountSection(section) {
+  const titles = { performance: roles[accountRole], coach: "مربی من", training: "آموزش فروش" };
+  byId("title").textContent = titles[section];
   const date = byId("performance-date");
-  date.hidden = show || !date.textContent;
-  byId("personal").hidden = show;
-  byId("coach-panel").hidden = !show;
-  byId(show ? "performance-section" : "coach-section").removeAttribute("aria-current");
-  byId(show ? "coach-section" : "performance-section").setAttribute("aria-current", "page");
+  date.hidden = section !== "performance" || !date.textContent;
+  for (const [name, panel] of [["performance", "personal"], ["coach", "coach-panel"], ["training", "training-panel"]]) {
+    const selected = name === section;
+    byId(panel).hidden = !selected;
+    const nav = byId(name + "-section");
+    if (selected) nav.setAttribute("aria-current", "page");
+    else nav.removeAttribute("aria-current");
+  }
 }
 
 const coachFormat = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
@@ -282,8 +290,9 @@ function supervisorAnswer(data, question) {
   return lines.join("\n");
 }
 
-byId("coach-tab").addEventListener("click", () => selectCoachTab(true));
-byId("performance-tab").addEventListener("click", () => selectCoachTab(false));
+for (const section of ["performance", "coach", "training"]) {
+  byId(section + "-tab").addEventListener("click", () => selectAccountSection(section));
+}
 for (const button of document.querySelectorAll("[data-coach]")) {
   action(button, "click", async () => {
     const request = ++coachRequest;
