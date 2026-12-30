@@ -96,6 +96,14 @@
         <ul id="reports"></ul>
       </details>
       <div id="manager" hidden>
+        <details id="activity" class="install">
+          <summary>استقبال و فعالیت کاربران</summary>
+          <p>فعالیت به‌ازای هر حساب شمرده می‌شود. آمار هفته شامل امروز و شش روز گذشته به وقت تهران است.</p>
+          <label for="activity-store">فروشگاه</label>
+          <select id="activity-store"><option value="">کل شبکه</option></select>
+          <button type="button" class="secondary" id="activity-refresh">به‌روزرسانی آمار</button>
+          <pre id="activity-result" role="status"></pre>
+        </details>
         <details id="category-reference" class="install" open>
           <summary>مرجع دسته‌بندی چهارسطحی</summary>
           <p id="category-reference-status" role="status"></p>

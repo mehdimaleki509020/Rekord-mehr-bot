@@ -21,6 +21,7 @@ let confirmation;
 let reportPoll;
 let coachRequest = 0;
 let accountRole;
+let activityRows = [];
 
 function logoutView() {
   clearTimeout(reportPoll);
@@ -43,6 +44,10 @@ function logoutView() {
   byId("supervisor-result").textContent = "";
   byId("supervisor-result").hidden = true;
   byId("confirm-supervisor").hidden = true;
+  byId("activity").open = false;
+  byId("activity-result").textContent = "";
+  byId("activity-store").replaceChildren(new Option("کل شبکه", ""));
+  activityRows = [];
   byId("user-access").open = false;
   byId("access-user").replaceChildren(new Option("انتخاب کاربر", ""));
   clearIssuedCode();
@@ -389,6 +394,49 @@ function clearIssuedCode() {
   byId("issued-code").value = "";
   byId("activation-result").hidden = true;
 }
+
+function renderActivity() {
+  const store = byId("activity-store").value;
+  const metrics = [
+    ["eligible", "حساب‌های ثبت‌شده"],
+    ["activated", "حساب‌های فعال‌شده"],
+    ["today", "کاربران فعال امروز"],
+    ["weekly", "کاربران فعال ۷ روز اخیر"],
+    ["repeat_users", "کاربران فعال در دست‌کم دو روز این هفته"],
+    ["coach", "کاربران «مربی من» در ۷ روز اخیر"],
+  ];
+  const blocks = [["seller", "فروشندگان"], ["supervisor", "سوپروایزرها"]].map(([role, label]) => {
+    const rows = activityRows.filter(row => row.role === role && (!store || row.store === store));
+    return [label, ...metrics.map(([key, title]) =>
+      title + " · " + format.format(rows.reduce((sum, row) => sum + row[key], 0))
+    )].join("\n");
+  });
+  byId("activity-result").textContent = blocks.join("\n\n");
+}
+
+async function loadActivity() {
+  const result = byId("activity-result");
+  result.textContent = "در حال خواندن آمار…";
+  try {
+    const { rows } = await api("activity");
+    if (accountRole !== "manager") return;
+    activityRows = rows;
+    const select = byId("activity-store");
+    const selection = select.value;
+    const stores = [...new Set(rows.map(row => row.store).filter(Boolean))].sort((a, b) => a.localeCompare(b, "fa"));
+    select.replaceChildren(new Option("کل شبکه", ""), ...stores.map(store => new Option(store, store)));
+    select.value = stores.includes(selection) ? selection : "";
+    renderActivity();
+  } catch (error) {
+    if (accountRole === "manager") result.textContent = error.message;
+  }
+}
+
+byId("activity").addEventListener("toggle", event => {
+  if (event.currentTarget.open) loadActivity();
+});
+byId("activity-store").addEventListener("change", renderActivity);
+action(byId("activity-refresh"), "click", loadActivity);
 
 byId("user-access").addEventListener("toggle", async event => {
   if (!event.currentTarget.open) {

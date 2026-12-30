@@ -11,6 +11,10 @@ const activationSubjects =
   "UNION ALL SELECT '" + supervisorPrefix + "'||user_id AS invite_key,'" +
   supervisorPrefix + "'||user_id AS account_id FROM supervisors " +
   "UNION ALL SELECT '" + salesUploaderId + "','" + salesUploaderId + "'";
+const activityRoster =
+  "SELECT '" + sellerPrefix + "'||seller_key AS account_id, 'seller' AS role, store FROM dey_people " +
+  "UNION ALL SELECT '" + supervisorPrefix + "'||user_id, 'supervisor', store FROM supervisors";
+const tehranDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran", year: "numeric", month: "2-digit", day: "2-digit" });
 const codePattern = /^[a-f0-9]{32}$/;
 const reportPrefix = "myplus/";
 const categoryPolicy = 2;
@@ -66,6 +70,10 @@ export async function initializeMyPlus(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_sessions(session_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_invites(seller_key TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, issued_by TEXT NOT NULL, used_session TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_category_reference(id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL, source TEXT NOT NULL, codes INTEGER NOT NULL, unclassified INTEGER NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS myplus_activated(user_id TEXT PRIMARY KEY)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS myplus_activity(day TEXT NOT NULL,user_id TEXT NOT NULL,coach INTEGER NOT NULL,PRIMARY KEY(day,user_id))"),
+    db.prepare("INSERT OR IGNORE INTO myplus_activated SELECT subject.account_id FROM myplus_invites AS invite " +
+      "JOIN (" + activationSubjects + ") AS subject ON subject.invite_key=invite.seller_key WHERE invite.used_session IS NOT NULL"),
     db.prepare("CREATE INDEX IF NOT EXISTS myplus_sessions_user ON myplus_sessions(user_id)"),
     db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS myplus_active_upload ON reports(file_id) WHERE file_id LIKE 'myplus:%' AND status IN ('pending','processing','done')"),
   ]);
@@ -219,6 +227,8 @@ async function activate(db, request) {
       "DELETE FROM myplus_sessions WHERE user_id=? AND session_hash<>? AND " +
       "EXISTS (SELECT 1 FROM myplus_invites WHERE seller_key=? AND used_session=?)"
     ).bind(salesUploaderId, sessionHash, salesUploaderId, sessionHash),
+    db.prepare("INSERT OR IGNORE INTO myplus_activated SELECT user_id FROM myplus_sessions WHERE session_hash=?")
+      .bind(sessionHash),
     db.prepare("DELETE FROM myplus_sessions WHERE expires<=?").bind(current),
   ]);
   if (!created.meta.changes) return json({ error: "invalid_activation" }, 401);
@@ -296,6 +306,33 @@ async function uploadHistory(db, owner) {
   return json({ reports: latest.results, pending: queue.results[0].count });
 }
 
+async function recordActivity(db, userId, coach = false) {
+  try {
+    await db.prepare("INSERT INTO myplus_activity(day,user_id,coach) VALUES(?,?,?) " +
+      "ON CONFLICT(day,user_id) DO UPDATE SET coach=1 WHERE excluded.coach=1 AND myplus_activity.coach=0")
+      .bind(tehranDay.format(new Date()), userId, Number(coach)).run();
+  } catch (error) {
+    console.error("MyPlus activity recording failed", error.name);
+  }
+}
+
+async function activitySummary(db) {
+  const today = Date.now();
+  const day = offset => tehranDay.format(new Date(today - offset * 86400000));
+  const result = await db.prepare(
+    "WITH usage AS (SELECT user_id, COUNT(*) AS days, MAX(day=?) AS today, MAX(coach) AS coach " +
+    "FROM myplus_activity WHERE day BETWEEN ? AND ? GROUP BY user_id), " +
+    "roster AS (" + activityRoster + ") " +
+    "SELECT roster.role, roster.store, COUNT(*) AS eligible, COUNT(activated.user_id) AS activated, " +
+    "COALESCE(SUM(usage.today),0) AS today, COUNT(usage.user_id) AS weekly, " +
+    "COALESCE(SUM(usage.days>1),0) AS repeat_users, COALESCE(SUM(usage.coach),0) AS coach " +
+    "FROM roster LEFT JOIN usage ON usage.user_id=roster.account_id " +
+    "LEFT JOIN myplus_activated AS activated ON activated.user_id=roster.account_id " +
+    "GROUP BY roster.role, roster.store ORDER BY roster.store, roster.role"
+  ).bind(day(0), day(6), day(0)).all();
+  return json({ rows: result.results });
+}
+
 export async function serveMyPlus(request, env, operations) {
   const url = new URL(request.url);
   const route = url.pathname.slice("/myplus/api/".length);
@@ -335,21 +372,27 @@ export async function serveMyPlus(request, env, operations) {
   if (!identity) return json({ error: "forbidden" }, 403);
   if (route === "me" && request.method === "GET") {
     const { role, report, reportDay } = identity;
+    if (role === "seller" || role === "supervisor") await recordActivity(db, userId);
     return json(role === "manager" || role === "uploader"
       ? { role, report, uploads: Boolean(myPlusReportStorage(env)) }
       : { role, report, reportDay });
   }
   if (route === "coach" && request.method === "GET" && identity.role === "seller") {
-    return json(await operations.coach(env, identity.person));
+    const answer = await operations.coach(env, identity.person);
+    if (answer.available) await recordActivity(db, userId, true);
+    return json(answer);
   }
   if (route === "coach" && request.method === "GET" && identity.role === "supervisor") {
-    return json(await operations.supervisorCoach(identity.branchSnapshot));
+    const answer = await operations.supervisorCoach(identity.branchSnapshot);
+    if (answer.available) await recordActivity(db, userId, true);
+    return json(answer);
   }
   if (route === "reports" && (identity.role === "manager" || identity.role === "uploader")) {
     if (request.method === "GET") return uploadHistory(db, identity.role === "uploader" ? userId : null);
     if (request.method === "POST") return upload(env, request, userId, operations.kick);
   }
   if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
+  if (route === "activity" && request.method === "GET") return activitySummary(db);
   if (route === "category-reference") return categoryReference(env, request, operations.kick);
   if (route === "activation-sellers" && request.method === "GET") {
     const [sellers, supervisors] = await db.batch([
