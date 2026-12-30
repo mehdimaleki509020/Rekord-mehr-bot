@@ -429,7 +429,7 @@ async function sellerCoach(env, person) {
   const old = historyData?.version === version && historyData.policy === snapshotData.policy
     ? historyData.people[person.seller_key]?.[day - 1] : null;
   return {
-    available: true, day, store: person.store, ...record,
+    available: true, day, store: person.store, target: person.target_m, ...record,
     previous: old ? { sales: old[0], orders: old[1], basket: old[1] > 0 ? old[0] / old[1] : null } : null,
   };
 }

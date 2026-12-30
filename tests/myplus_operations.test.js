@@ -133,6 +133,7 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   })).run();
   const coach = await (await request("coach", { session: seller })).json();
   assert.equal(coach.sales.value, 920);
+  assert.equal(coach.target, 800);
   assert.deepEqual(coach.previous, { sales: 800, orders: 4, basket: 200 });
   assert.equal(coach.day, 12);
   assert.equal((await request("coach", { session: supervisor })).status, 403);

@@ -162,9 +162,39 @@ const coachFormat = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 })
 const coachMoney = value => coachFormat.format(value) + " میلیون تومان";
 const coachRank = rank => coachFormat.format(rank[0]) + " از " + coachFormat.format(rank[1]) + " نفر";
 
+function dailyFocus({ orders, basket, sales, target, day }) {
+  const orderRank = orders?.branch;
+  const basketRank = basket?.branch;
+  if (orders?.value >= 3 && orderRank?.[1] >= 5 && basketRank?.[1] >= 5) {
+    const top = ([rank, count]) => rank <= Math.ceil(count / 3);
+    const bottom = ([rank, count]) => rank > Math.ceil(2 * count / 3);
+    const ranks = "در شعبه، رتبه تعداد فاکتورت " + coachRank(orderRank) +
+      " و رتبه میانگین سبدت " + coachRank(basketRank) + " است.";
+    if (top(orderRank) && bottom(basketRank)) return [
+      ranks,
+      "امروز روی کامل‌تر کردن سبد تمرکز کن. وقتی مشتری کالای اصلی‌اش را انتخاب کرد، یک کالای مکمل متناسب با نیازش پیشنهاد بده.",
+    ];
+    if (top(basketRank) && bottom(orderRank)) return [
+      ranks,
+      "امروز روی بیشتر کردن تعداد خریدها تمرکز کن. با هر مشتری از نیازش شروع کن و بعد دو گزینه روشن متناسب با بودجه‌اش نشان بده.",
+    ];
+  }
+  const actual = sales?.value;
+  const expected = target * day / 30;
+  if (day >= 5 && day < 30 && target > 0 && Number.isFinite(actual) && actual < expected * .9) {
+    return [
+      coachMoney(expected - actual) + " از مسیر خطی تارگت تا روز گزارش عقب هستی.",
+      "با فروش فعلی، برای رسیدن به تارگت به میانگین " + coachMoney((target - actual) / (30 - day)) +
+        " فروش در هر روز باقی‌مانده نیاز داری. در شروع شیفت این عدد را مرور کن و پیگیری خریدهای نیمه‌تمام را در اولویت بگذار.",
+    ];
+  }
+  return ["در این گزارش هنوز نشانه روشنی برای اولویت دادن به تعداد فاکتور، اندازه سبد یا جبران فاصله تا تارگت دیده نمی‌شود."];
+}
+
 function coachAnswer(data, question) {
   if (!data.available) return "هنوز گزارش تحلیل فروش برای حساب شما آماده نیست.";
   const date = "تا " + coachFormat.format(data.day) + " دی، بر اساس آخرین گزارش";
+  if (question === "focus") return [date, ...dailyFocus(data)].join("\n");
   if (question === "groups") {
     const { strong, improve } = data.groups;
     const groupLabel = group => group.path?.join(" ← ") || group.name;
