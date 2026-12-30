@@ -36,7 +36,7 @@ class CoachSnapshot:
         self.current = {}
         self.prior = defaultdict(dict)
         self.covered_days = set()
-        self.group_names = {}
+        self.group_labels = {}
         self.groups = defaultdict(lambda: defaultdict(float))
         self.branch_groups = defaultdict(set)
 
@@ -50,10 +50,10 @@ class CoachSnapshot:
         else:
             entry = self.current.setdefault(seller, stats())
             path = item.get("category_path")
-            if path:
-                group = tuple(normalize(label) for label in path[:3])
-                label = path[2]
-                self.group_names.setdefault(group, label)
+            if path and all(path[:3]):
+                origin = item.get("category_origin", "catalog")
+                group = (origin, *(normalize(label) for label in path[:3]))
+                self.group_labels.setdefault(group, {"name": path[2], "path": path[:3], "origin": origin})
                 self.groups[group][seller] += amount
                 if amount > 0:
                     self.branch_groups[group].add(seller[0])
@@ -91,7 +91,7 @@ class CoachSnapshot:
                 continue
             for key, rank in rank_values(eligible).items():
                 group_results[key].append({
-                    "name": self.group_names[group], "value": eligible[key], "network": rank,
+                    **self.group_labels[group], "value": eligible[key], "network": rank,
                 })
         for key, values in current.items():
             groups = sorted(group_results[key], key=lambda rec: (placement(rec), -rec["value"], rec["name"]))

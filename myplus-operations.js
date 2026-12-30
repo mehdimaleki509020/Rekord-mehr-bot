@@ -13,6 +13,7 @@ const activationSubjects =
   "UNION ALL SELECT '" + salesUploaderId + "','" + salesUploaderId + "'";
 const codePattern = /^[a-f0-9]{32}$/;
 const reportPrefix = "myplus/";
+const categoryPolicy = 2;
 const nonElectricRoot = "خانه و آشپزخانه غیربرقی";
 
 function hex(bytes) {
@@ -241,7 +242,7 @@ async function upload(env, request, userId, kick) {
 
   const id = "myplus:" + await digest(bytes);
   const reference = await env.DB.prepare("SELECT version FROM myplus_category_reference WHERE id=1").first();
-  const fileId = reference ? id + ":" + reference.version : id;
+  const fileId = reference ? id + ":" + reference.version + ":" + categoryPolicy : id;
   const existing = () => env.DB.prepare(
     "SELECT id,status,uploader_user_id FROM reports WHERE file_id=? AND status IN ('pending','processing','done') LIMIT 1"
   ).bind(fileId).first();

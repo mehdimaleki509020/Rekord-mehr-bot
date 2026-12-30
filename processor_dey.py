@@ -2,7 +2,7 @@
 """Dey snapshot, net of tax; only pre-Dey complete autumn can seed the baseline."""
 import argparse, json, re, sys
 from pathlib import Path
-from processor_azar import normalize, compact, name_signature, int_value, float_value, RIAL_PER_MILLION_TOMAN, REQUIRED_HEADERS
+from processor_azar import CATEGORY, normalize, compact, name_signature, int_value, float_value, RIAL_PER_MILLION_TOMAN, REQUIRED_HEADERS
 
 from myplus_coach import CoachSnapshot
 
@@ -38,6 +38,7 @@ def aggregate(rows):
             "sales_m":sum(s["amounts"][3] for s in stores.values())}
 
 NON_ELECTRIC = "خانه و آشپزخانه غیربرقی"
+CATEGORY_POLICY = 2
 
 
 def material_code(value):
@@ -73,6 +74,9 @@ def process_file(path, reference):
             amount,year,month,day = map(col,("خالص+کارمزد صحیح","سال","شماره ماه","روز"))
             store,seller,material,channel = map(col,("نام فروشگاه","مشاور فروش","Material","Dis. Chl"))
             order = index.get(normalize("شماره سفارش"))
+            sales_group, sales_type, sales_category = (
+                index.get(normalize(field)) for field in ("PH11", "PH21", "PH31")
+            )
             def records():
                 with open_workbook(str(path)) as source:
                     with source.get_sheet(1) as raw:
@@ -80,11 +84,23 @@ def process_file(path, reference):
                             if number<=header: continue
                             values=[c.v for c in row]
                             def get(i): return values[i] if i is not None and i<len(values) else None
-                            category = categories.get(material_code(get(material)))
-                            if not category or category[0] != NON_ELECTRIC: continue
-                            yield {"year":get(year),"month":get(month),"day":get(day),"store":get(store),"seller":get(seller),"channel":get(channel),"order":get(order),"category_path":category,"amount_m":float_value(get(amount))/RIAL_PER_MILLION_TOMAN}
+                            sku = material_code(get(material))
+                            if not sku:
+                                continue
+                            category = categories.get(sku)
+                            origin = "catalog"
+                            if category is None:
+                                if normalize(get(sales_group)) != normalize(CATEGORY):
+                                    continue
+                                category = [str(get(i) or "").strip() for i in
+                                            (sales_group, sales_type, sales_category)] + [""]
+                                origin = "sales_file"
+                            elif category[0] != NON_ELECTRIC:
+                                continue
+                            yield {"year":get(year),"month":get(month),"day":get(day),"store":get(store),"seller":get(seller),"channel":get(channel),"order":get(order),"category_path":category,"category_origin":origin,"amount_m":float_value(get(amount))/RIAL_PER_MILLION_TOMAN}
             result = aggregate(records())
             result["category_reference_version"] = version
+            result["category_policy"] = CATEGORY_POLICY
             return result
 
 if __name__=="__main__":

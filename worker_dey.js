@@ -422,7 +422,8 @@ async function sellerCoach(env, person) {
   const previous = history.results[0];
   const day = person.days_elapsed;
   const historyData = previous?.through_day >= day ? JSON.parse(previous.payload) : null;
-  const old = historyData?.version === version ? historyData.people[person.seller_key]?.[day - 1] : null;
+  const old = historyData?.version === version && historyData.policy === snapshotData.policy
+    ? historyData.people[person.seller_key]?.[day - 1] : null;
   return {
     available: true, day, store: person.store, ...record,
     previous: old ? { sales: old[0], orders: old[1], basket: old[1] > 0 ? old[0] / old[1] : null } : null,
@@ -808,27 +809,28 @@ function statementsForSnapshot(env, data, reportId) {
       ["store_key", "store", "target_m", "dey_m", "days_elapsed", "report_id"], stores),
     ...insertMany(env, "dey_people",
       ["seller_key", "store_key", "store", "seller_name", "target_m", "dey_m", "days_elapsed", "report_id"], people),
-    ...statementsForCoach(env, data.coach, reportId, data.category_reference_version),
+    ...statementsForCoach(env, data.coach, reportId, data.category_reference_version, data.category_policy),
     env.DB.prepare("UPDATE reports SET status='done',processed_at=CURRENT_TIMESTAMP,matched_sellers=?,sales_m=?,note=?,file_path=NULL WHERE id=?")
       .bind(people.length, finiteAmount(data.sales_m), "دی ۱۴۰۵ | روز " + data.days_elapsed +
         " | فروشندگان " + people.length + " | شعب " + stores.length, reportId),
   ];
 }
 
-function statementsForCoach(env, coach, reportId, version) {
+function statementsForCoach(env, coach, reportId, version, policy) {
   if (!version || !coach?.people) return [];
   const statements = [];
-  const snapshot = JSON.stringify({ version, people: coach.people });
+  const snapshot = JSON.stringify({ version, policy, people: coach.people });
   if (new TextEncoder().encode(snapshot).byteLength < 1_500_000) statements.push(env.DB.prepare(
     "INSERT INTO myplus_coach_snapshot VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET report_id=excluded.report_id,payload=excluded.payload"
   ).bind(reportId, snapshot));
   if (coach.previous?.through > 0 && coach.previous?.people) {
-    const previous = JSON.stringify({ version, people: coach.previous.people });
+    const previous = JSON.stringify({ version, policy, people: coach.previous.people });
     if (new TextEncoder().encode(previous).byteLength < 1_500_000) statements.push(env.DB.prepare(
       "INSERT INTO myplus_coach_history VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET " +
       "through_day=excluded.through_day,payload=excluded.payload WHERE excluded.through_day >= myplus_coach_history.through_day " +
-      "OR json_extract(myplus_coach_history.payload, '$.version') IS NOT ?"
-    ).bind(coach.previous.through, previous, version));
+      "OR json_extract(myplus_coach_history.payload, '$.version') IS NOT ? " +
+      "OR json_extract(myplus_coach_history.payload, '$.policy') IS NOT ?"
+    ).bind(coach.previous.through, previous, version, policy ?? null));
   }
   return statements;
 }

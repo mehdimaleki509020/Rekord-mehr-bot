@@ -47,21 +47,30 @@ class TestProcessorDey(unittest.TestCase):
         self.assertEqual(result["previous"]["through"], 0)
 
     def test_sales_categories_use_sap_reference_instead_of_sales_columns(self):
-        header = "Material,خالص+کارمزد صحیح,سال,شماره ماه,روز,نام فروشگاه,مشاور فروش,Dis. Chl,شماره سفارش,PH11,PH21".split(",")
+        header = "Material,خالص+کارمزد صحیح,سال,شماره ماه,روز,نام فروشگاه,مشاور فروش,Dis. Chl,شماره سفارش,PH11,PH21,PH31".split(",")
         rows = [header,
                 [100.0, 30_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "1", "برقی", "اشتباه"],
                 [101.0, 90_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "2", "خانگی غیر برقی", "اشتباه"],
                 [102.0, 70_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "3", "خانگی غیر برقی", "اشتباه"],
-                [103.0, 80_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "4", "خانگی غیر برقی", "اشتباه"]]
+                [103.0, 80_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "4", "خانگی غیر برقی", "گروه فروش", "نوع فروش"],
+                [104.0, 60_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "5", "برقی", "اشتباه"],
+                [105.0, 10_000_000, 1405, 10, 4, "اراک", "B", "ریتيل", "6", "خانگی غیر برقی", "گروه فروش", "نوع فروش"],
+                [106.0, 20_000_000, 1405, 10, 4, "اراک", "C", "ریتيل", "7", "خانگی غیر برقی", "گروه فروش", "نوع فروش"],
+                [107.0, 10_000_000, 1405, 10, 4, "اراک", "B", "ریتيل", "8", "برقی", "اشتباه"],
+                [108.0, 10_000_000, 1405, 10, 4, "اراک", "C", "ریتيل", "9", "برقی", "اشتباه"]]
         sheet = SimpleNamespace(rows=lambda: ([SimpleNamespace(v=value) for value in row] for row in rows))
         book = SimpleNamespace(get_sheet=lambda _: nullcontext(sheet))
         with TemporaryDirectory() as temp, patch.dict(sys.modules, {"pyxlsb": SimpleNamespace(open_workbook=lambda _: nullcontext(book))}):
             ref = Path(temp, "master.json")
             ref.write_text(json.dumps({"version": "fixture", "catalog": {
                 "schema": 1, "paths": [["خانه و آشپزخانه غیربرقی","گروه","نوع",""], ["دکوراتیو","گروه","نوع",""], ["","","",""]],
-                "items": [["100",0],["101",1],["102",2]],
+                "items": [["100",0],["101",1],["102",2],["107",0],["108",0]],
             }}), encoding="utf-8")
             result = process_file(Path(temp, "sales.xlsb"), ref)
         self.assertEqual(result["category_reference_version"], "fixture")
-        self.assertEqual(result["sales_m"], 3)
-        self.assertEqual(result["coach"]["people"]["اراک:a"]["orders"]["value"], 1)
+        self.assertEqual(result["category_policy"], 2)
+        self.assertEqual(result["sales_m"], 16)
+        seller = result["coach"]["people"]["اراک:a"]
+        self.assertEqual(seller["orders"]["value"], 2)
+        self.assertEqual(seller["groups"]["strong"]["origin"], "sales_file")
+        self.assertEqual(seller["groups"]["strong"]["path"][1:], ["گروه فروش", "نوع فروش"])
