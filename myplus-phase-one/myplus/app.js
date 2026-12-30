@@ -145,7 +145,7 @@ function action(element, event, work) {
 }
 
 function selectCoachTab(show, role = "seller") {
-  byId("title").textContent = show ? "مربی متنی" : roles[role];
+  byId("title").textContent = show ? "مربی من" : roles[role];
   byId("personal").hidden = show;
   byId("coach-panel").hidden = !show;
   byId(show ? "performance-section" : "coach-section").removeAttribute("aria-current");
