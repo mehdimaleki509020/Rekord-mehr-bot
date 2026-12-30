@@ -85,6 +85,11 @@ jobs:
             "${WORKER_URL%/}/processor/jobs/${{ steps.claim.outputs.job_id }}/file" \
             -o SalesReport.xlsb
           test -s SalesReport.xlsb
+          curl -fsS \
+            -H "Authorization: Bearer $OIDC_TOKEN" \
+            "${WORKER_URL%/}/processor/category-reference" \
+            -o category-reference.json
+          test -s category-reference.json
 
       - name: Process report
         if: steps.claim.outputs.job_id != ''
@@ -92,7 +97,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python processor_dey.py SalesReport.xlsb --output result.json
+          python processor_dey.py SalesReport.xlsb --classification category-reference.json --output result.json
           test -s result.json
 
       - name: Save processed result

@@ -13,6 +13,7 @@ const activationSubjects =
   "UNION ALL SELECT '" + salesUploaderId + "','" + salesUploaderId + "'";
 const codePattern = /^[a-f0-9]{32}$/;
 const reportPrefix = "myplus/";
+const nonElectricRoot = "خانه و آشپزخانه غیربرقی";
 
 function hex(bytes) {
   return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -63,6 +64,7 @@ export async function initializeMyPlus(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_accounts(user_id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_sessions(session_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires INTEGER NOT NULL)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_invites(seller_key TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, issued_by TEXT NOT NULL, used_session TEXT)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS myplus_category_reference(id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL, source TEXT NOT NULL, codes INTEGER NOT NULL, unclassified INTEGER NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     db.prepare("CREATE INDEX IF NOT EXISTS myplus_sessions_user ON myplus_sessions(user_id)"),
     db.prepare("CREATE UNIQUE INDEX IF NOT EXISTS myplus_active_upload ON reports(file_id) WHERE file_id LIKE 'myplus:%' AND status IN ('pending','processing','done')"),
   ]);
@@ -97,6 +99,51 @@ async function readBody(request, limit) {
   } finally {
     reader.releaseLock();
   }
+}
+
+async function categoryReference(env, request, kick) {
+  const db = env.DB;
+  if (request.method === "GET") {
+    const ref = await db.prepare(
+      "SELECT source,codes,unclassified,version,updated_at FROM myplus_category_reference WHERE id=1"
+    ).first();
+    return json({ reference: ref ?? null });
+  }
+  const blob = await readBody(request, 1_000_000);
+  if (!blob) return json({ error: "invalid_category_reference" }, 400);
+  let document;
+  try { document = JSON.parse(await blob.text()); }
+  catch { return json({ error: "invalid_category_reference" }, 400); }
+  const { schema, source, paths, items } = document || {};
+  if (schema !== 1 || typeof source !== "string" || !source.trim() || source.length > 200 ||
+      !Array.isArray(paths) || !paths.length || paths.length > 5000 ||
+      !paths.every(path => Array.isArray(path) && path.length === 4 &&
+        path.every(value => typeof value === "string" && value.length <= 160) &&
+        (path.every(value => !value) || path.slice(0, 3).every(Boolean))) ||
+      !Array.isArray(items) || !items.length || items.length > 30000) {
+    return json({ error: "invalid_category_reference" }, 400);
+  }
+  const unique = new Set();
+  let nonElectric = 0, unclassified = 0;
+  for (const item of items) {
+    if (!Array.isArray(item) || item.length !== 2) return json({ error: "invalid_category_reference" }, 400);
+    const [sku, index] = item;
+    if (typeof sku !== "string" || !/^\d{1,32}$/.test(sku) || unique.has(sku) ||
+        !Number.isInteger(index) || !paths[index]) return json({ error: "invalid_category_reference" }, 400);
+    unique.add(sku);
+    if (paths[index][0] === nonElectricRoot) nonElectric++;
+    if (!paths[index][0]) unclassified++;
+  }
+  if (!nonElectric) return json({ error: "invalid_category_reference" }, 400);
+  const payload = JSON.stringify({ schema, source, paths, items });
+  const version = await hash(payload);
+  await db.prepare(
+    "INSERT INTO myplus_category_reference(id,version,source,codes,unclassified,payload) VALUES(1,?,?,?,?,?) " +
+    "ON CONFLICT(id) DO UPDATE SET version=excluded.version,source=excluded.source,codes=excluded.codes," +
+    "unclassified=excluded.unclassified,payload=excluded.payload,updated_at=CURRENT_TIMESTAMP"
+  ).bind(version, source, items.length, unclassified, payload).run();
+  await kick(env).catch(() => {});
+  return json({ reference: { source, version, codes: items.length, unclassified } });
 }
 
 async function staffLogin(env, request, canSignIn) {
@@ -193,9 +240,11 @@ async function upload(env, request, userId, kick) {
   if (header.join(",") !== "80,75,3,4") return json({ error: "invalid_file" }, 400);
 
   const id = "myplus:" + await digest(bytes);
+  const reference = await env.DB.prepare("SELECT version FROM myplus_category_reference WHERE id=1").first();
+  const fileId = reference ? id + ":" + reference.version : id;
   const existing = () => env.DB.prepare(
     "SELECT id,status,uploader_user_id FROM reports WHERE file_id=? AND status IN ('pending','processing','done') LIMIT 1"
-  ).bind(id).first();
+  ).bind(fileId).first();
   async function duplicateReceipt(report) {
     if (report.status === "pending") await kick(env);
     if (userId === salesUploaderId && report.uploader_user_id !== userId) return json({ duplicate: true });
@@ -209,7 +258,7 @@ async function upload(env, request, userId, kick) {
   try {
     row = await env.DB.prepare(
       "INSERT INTO reports(file_id,file_name,file_size,file_path,uploader_user_id,uploader_chat_id,status) VALUES(?,?,?,?,?,NULL,'pending') RETURNING id,status"
-    ).bind(id, filename, size, path, userId).first();
+    ).bind(fileId, filename, size, path, userId).first();
   } catch (error) {
     const duplicate = await existing();
     await removeMyPlusFile(env, path);
@@ -297,6 +346,7 @@ export async function serveMyPlus(request, env, operations) {
     if (request.method === "POST") return upload(env, request, userId, operations.kick);
   }
   if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
+  if (route === "category-reference") return categoryReference(env, request, operations.kick);
   if (route === "activation-sellers" && request.method === "GET") {
     const [sellers, supervisors] = await db.batch([
       db.prepare("SELECT seller_key,seller_name,store FROM dey_people ORDER BY store,seller_name,seller_key"),

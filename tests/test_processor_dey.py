@@ -1,5 +1,12 @@
 import unittest
-from processor_dey import aggregate
+import json
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
+from processor_dey import aggregate, process_file
 class TestProcessorDey(unittest.TestCase):
     def row(self,m,day,amount,seller="A",channel="ريتيل"):
         return dict(year=1405,month=m,day=day,store="اراک",seller=seller,channel=channel,amount_m=amount)
@@ -15,7 +22,9 @@ class TestProcessorDey(unittest.TestCase):
 
     def test_coach_counts_distinct_orders_and_same_day_history(self):
         def line(month, day, amount, seller, order, group="پخت و پز", subgroup="قابلمه"):
-            return dict(self.row(month, day, amount, seller), order=order, group=group, subgroup=subgroup)
+            return dict(self.row(month, day, amount, seller), order=order,
+                        category_path=["خانه و آشپزخانه غیربرقی", group,
+                                       "ظروف چینی" if subgroup == "ست سرویس چینی" else group, ""])
         rows = [
             line(9, 1, 25, "A", "prev"), line(9, 2, 15, "A", "prev"), line(9, 3, 70, "A", "later"),
             line(10, 1, 30, "A", "one"), line(10, 1, 40, "A", "one"), line(10, 2, -10, "A", "return"),
@@ -36,3 +45,23 @@ class TestProcessorDey(unittest.TestCase):
         self.assertIsNone(result["people"]["اراک:a"]["orders"]["value"])
         self.assertIsNone(result["people"]["اراک:a"]["basket"]["value"])
         self.assertEqual(result["previous"]["through"], 0)
+
+    def test_sales_categories_use_sap_reference_instead_of_sales_columns(self):
+        header = "Material,خالص+کارمزد صحیح,سال,شماره ماه,روز,نام فروشگاه,مشاور فروش,Dis. Chl,شماره سفارش,PH11,PH21".split(",")
+        rows = [header,
+                [100.0, 30_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "1", "برقی", "اشتباه"],
+                [101.0, 90_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "2", "خانگی غیر برقی", "اشتباه"],
+                [102.0, 70_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "3", "خانگی غیر برقی", "اشتباه"],
+                [103.0, 80_000_000, 1405, 10, 4, "اراک", "A", "ریتيل", "4", "خانگی غیر برقی", "اشتباه"]]
+        sheet = SimpleNamespace(rows=lambda: ([SimpleNamespace(v=value) for value in row] for row in rows))
+        book = SimpleNamespace(get_sheet=lambda _: nullcontext(sheet))
+        with TemporaryDirectory() as temp, patch.dict(sys.modules, {"pyxlsb": SimpleNamespace(open_workbook=lambda _: nullcontext(book))}):
+            ref = Path(temp, "master.json")
+            ref.write_text(json.dumps({"version": "fixture", "catalog": {
+                "schema": 1, "paths": [["خانه و آشپزخانه غیربرقی","گروه","نوع",""], ["دکوراتیو","گروه","نوع",""], ["","","",""]],
+                "items": [["100",0],["101",1],["102",2]],
+            }}), encoding="utf-8")
+            result = process_file(Path(temp, "sales.xlsb"), ref)
+        self.assertEqual(result["category_reference_version"], "fixture")
+        self.assertEqual(result["sales_m"], 3)
+        self.assertEqual(result["coach"]["people"]["اراک:a"]["orders"]["value"], 1)

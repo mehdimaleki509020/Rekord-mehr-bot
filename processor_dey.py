@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Dey snapshot, net of tax; only pre-Dey complete autumn can seed the baseline."""
-import argparse, json, sys
+import argparse, json, re, sys
 from pathlib import Path
-from processor_azar import normalize, compact, name_signature, int_value, float_value, CATEGORY, RIAL_PER_MILLION_TOMAN, REQUIRED_HEADERS
+from processor_azar import normalize, compact, name_signature, int_value, float_value, RIAL_PER_MILLION_TOMAN, REQUIRED_HEADERS
 
 from myplus_coach import CoachSnapshot
 
@@ -37,14 +37,32 @@ def aggregate(rows):
             "sellers":list(sellers.values()),"stores":list(stores.values()),"coach":coach.finish(sellers),
             "sales_m":sum(s["amounts"][3] for s in stores.values())}
 
-def process_file(path):
+NON_ELECTRIC = "خانه و آشپزخانه غیربرقی"
+
+
+def material_code(value):
+    code = str(value if value is not None else "").strip()
+    return re.sub(r"\.0+$", "", code)
+
+
+def load_category_reference(path):
+    config = json.loads(path.read_text(encoding="utf-8"))
+    catalog = config["catalog"]
+    if catalog.get("schema") != 1 or not config.get("version"):
+        raise ValueError("مرجع دسته‌بندی چهارسطحی معتبر نیست.")
+    paths = catalog["paths"]
+    return config["version"], {material_code(code): paths[index] for code, index in catalog["items"]}
+
+
+def process_file(path, reference):
     from pyxlsb import open_workbook
+    version, categories = load_category_reference(reference)
     with open_workbook(str(path)) as book:
         with book.get_sheet(1) as sheet:
             index, header = {}, None
             for number,row in enumerate(sheet.rows(),1):
                 names = [normalize(cell.v) for cell in row]
-                if {normalize(x) for x in REQUIRED_HEADERS}.issubset(names):
+                if {normalize(x) for x in ((REQUIRED_HEADERS - {"PH11"}) | {"Material"})}.issubset(names):
                     index={v:i for i,v in enumerate(names) if v}; header=number; break
                 if number>=30: break
             if header is None: raise ValueError("ستون‌های اصلی گزارش یافت نشد.")
@@ -53,8 +71,8 @@ def process_file(path):
                 if i is None: raise ValueError("Missing column: "+name)
                 return i
             amount,year,month,day = map(col,("خالص+کارمزد صحیح","سال","شماره ماه","روز"))
-            store,seller,category,channel = map(col,("نام فروشگاه","مشاور فروش","PH11","Dis. Chl"))
-            order,group,subgroup = (index.get(normalize(name)) for name in ("شماره سفارش","PH21","PH31"))
+            store,seller,material,channel = map(col,("نام فروشگاه","مشاور فروش","Material","Dis. Chl"))
+            order = index.get(normalize("شماره سفارش"))
             def records():
                 with open_workbook(str(path)) as source:
                     with source.get_sheet(1) as raw:
@@ -62,14 +80,17 @@ def process_file(path):
                             if number<=header: continue
                             values=[c.v for c in row]
                             def get(i): return values[i] if i is not None and i<len(values) else None
-                            if normalize(get(category))!=normalize(CATEGORY): continue
-                            yield {"year":get(year),"month":get(month),"day":get(day),"store":get(store),"seller":get(seller),"channel":get(channel),"order":get(order),"group":get(group),"subgroup":get(subgroup),"amount_m":float_value(get(amount))/RIAL_PER_MILLION_TOMAN}
-            return aggregate(records())
+                            category = categories.get(material_code(get(material)))
+                            if not category or category[0] != NON_ELECTRIC: continue
+                            yield {"year":get(year),"month":get(month),"day":get(day),"store":get(store),"seller":get(seller),"channel":get(channel),"order":get(order),"category_path":category,"amount_m":float_value(get(amount))/RIAL_PER_MILLION_TOMAN}
+            result = aggregate(records())
+            result["category_reference_version"] = version
+            return result
 
 if __name__=="__main__":
-    p=argparse.ArgumentParser(); p.add_argument("input",type=Path); p.add_argument("--output",type=Path,required=True); a=p.parse_args()
+    p=argparse.ArgumentParser(); p.add_argument("input",type=Path); p.add_argument("--classification",type=Path,required=True); p.add_argument("--output",type=Path,required=True); a=p.parse_args()
     try:
-        result=process_file(a.input); a.output.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8")
+        result=process_file(a.input, a.classification); a.output.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8")
         print("Dey snapshot:",result["days_elapsed"],"baseline complete:",result["history_complete"])
     except Exception as e:
         print("ERROR:",e,file=sys.stderr); sys.exit(1)

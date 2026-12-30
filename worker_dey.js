@@ -96,6 +96,9 @@ export async function kickProcessor(env, requestFetch = fetch, nowSeconds = Math
     "SELECT id FROM reports WHERE status='pending' ORDER BY id DESC LIMIT 1"
   ).first();
   if (!report) return { ok: false, reason: "empty" };
+  if (env.MYPLUS_ASSETS && !(await env.DB.prepare("SELECT version FROM myplus_category_reference WHERE id=1").first())) {
+    return { ok: false, reason: "category_reference_missing", report_id: report.id };
+  }
   if (!String(env.GITHUB_ACTIONS_TOKEN || "").trim()) {
     return { ok: false, reason: "not_configured", report_id: report.id };
   }
@@ -402,21 +405,24 @@ async function myPlusIdentity(env, userId) {
 }
 
 async function sellerCoach(env, person) {
-  const [snapshot, history] = await env.DB.batch([
+  const [snapshot, history, reference] = await env.DB.batch([
     env.DB.prepare("SELECT payload FROM myplus_coach_snapshot WHERE report_id=?").bind(person.report_id),
     env.DB.prepare("SELECT through_day,payload FROM myplus_coach_history WHERE id=1"),
+    env.DB.prepare("SELECT version FROM myplus_category_reference WHERE id=1"),
   ]);
   const saved = snapshot.results[0];
   if (!saved) return { available: false };
-  const record = JSON.parse(saved.payload)[person.seller_key] ?? {
+  const version = reference.results[0]?.version;
+  const snapshotData = JSON.parse(saved.payload);
+  if (!version || snapshotData.version !== version) return { available: false };
+  const record = snapshotData.people[person.seller_key] ?? {
     sales: { value: person.dey_m }, orders: { value: person.dey_m === 0 ? 0 : null },
     basket: { value: null }, groups: { strong: null, improve: null },
   };
   const previous = history.results[0];
   const day = person.days_elapsed;
-  const old = previous?.through_day >= day
-    ? JSON.parse(previous.payload)[person.seller_key]?.[day - 1]
-    : null;
+  const historyData = previous?.through_day >= day ? JSON.parse(previous.payload) : null;
+  const old = historyData?.version === version ? historyData.people[person.seller_key]?.[day - 1] : null;
   return {
     available: true, day, store: person.store, ...record,
     previous: old ? { sales: old[0], orders: old[1], basket: old[1] > 0 ? old[0] / old[1] : null } : null,
@@ -566,6 +572,8 @@ async function upload(env, message) {
   const messageStatus = dispatch.ok ?
     dispatch.reason === "already_requested" ? "🔄 درخواست پردازش خودکار قبلاً ارسال شده است." :
       "🚀 درخواست پردازش خودکار به GitHub ارسال شد." :
+    dispatch.reason === "category_reference_missing" ?
+      "گزارش در صف است. برای شروع پردازش، مدیر باید مرجع دسته‌بندی را در مای‌پلاس ثبت کند." :
     dispatch.reason === "not_configured" ?
       "⚠️ گزارش در صف محفوظ است؛ برای شروع خودکار Secret با نام GITHUB_ACTIONS_TOKEN را در Cloudflare تنظیم کنید." :
       "⚠️ اتصال پردازش خودکار پاسخ نداد؛ گزارش محفوظ است و Cloudflare دوباره تلاش می‌کند.";
@@ -692,6 +700,8 @@ async function hook(request, env) {
           result.reason === "already_requested" ?
             "🔄 پردازش گزارش شماره " + pending.id + " قبلاً درخواست شده است." :
             "🚀 درخواست پردازش گزارش شماره " + pending.id + " به GitHub ارسال شد." :
+          result.reason === "category_reference_missing" ?
+            "ابتدا مرجع دسته‌بندی چهارسطحی را در پنل مدیر مای‌پلاس ثبت کنید." :
           result.reason === "not_configured" ?
             "⚠️ اتصال فوری فعال نیست: Secret با نام GITHUB_ACTIONS_TOKEN را در Cloudflare ثبت کنید." :
             "⚠️ GitHub فعلاً درخواست را نپذیرفت؛ بررسی مجدد خودکار فعال است.");
@@ -798,26 +808,27 @@ function statementsForSnapshot(env, data, reportId) {
       ["store_key", "store", "target_m", "dey_m", "days_elapsed", "report_id"], stores),
     ...insertMany(env, "dey_people",
       ["seller_key", "store_key", "store", "seller_name", "target_m", "dey_m", "days_elapsed", "report_id"], people),
-    ...statementsForCoach(env, data.coach, reportId),
+    ...statementsForCoach(env, data.coach, reportId, data.category_reference_version),
     env.DB.prepare("UPDATE reports SET status='done',processed_at=CURRENT_TIMESTAMP,matched_sellers=?,sales_m=?,note=?,file_path=NULL WHERE id=?")
       .bind(people.length, finiteAmount(data.sales_m), "دی ۱۴۰۵ | روز " + data.days_elapsed +
         " | فروشندگان " + people.length + " | شعب " + stores.length, reportId),
   ];
 }
 
-function statementsForCoach(env, coach, reportId) {
-  if (!coach?.people) return [];
+function statementsForCoach(env, coach, reportId, version) {
+  if (!version || !coach?.people) return [];
   const statements = [];
-  const snapshot = JSON.stringify(coach.people);
+  const snapshot = JSON.stringify({ version, people: coach.people });
   if (new TextEncoder().encode(snapshot).byteLength < 1_500_000) statements.push(env.DB.prepare(
     "INSERT INTO myplus_coach_snapshot VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET report_id=excluded.report_id,payload=excluded.payload"
   ).bind(reportId, snapshot));
   if (coach.previous?.through > 0 && coach.previous?.people) {
-    const previous = JSON.stringify(coach.previous.people);
+    const previous = JSON.stringify({ version, people: coach.previous.people });
     if (new TextEncoder().encode(previous).byteLength < 1_500_000) statements.push(env.DB.prepare(
       "INSERT INTO myplus_coach_history VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET " +
-      "through_day=excluded.through_day,payload=excluded.payload WHERE excluded.through_day >= myplus_coach_history.through_day"
-    ).bind(coach.previous.through, previous));
+      "through_day=excluded.through_day,payload=excluded.payload WHERE excluded.through_day >= myplus_coach_history.through_day " +
+      "OR json_extract(myplus_coach_history.payload, '$.version') IS NOT ?"
+    ).bind(coach.previous.through, previous, version));
   }
   return statements;
 }
@@ -838,7 +849,15 @@ function alignCoachKeys(raw, saved) {
 
 async function processor(request, env, url) {
   if (!(await authorize(request))) return json({ ok: false, error: "unauthorized" }, 401);
+  if (request.method === "GET" && url.pathname === "/processor/category-reference") {
+    const ref = await env.DB.prepare("SELECT version,payload FROM myplus_category_reference WHERE id=1").first();
+    return ref ? json({ version: ref.version, catalog: JSON.parse(ref.payload) }) :
+      json({ error: "category_reference_missing" }, 409);
+  }
   if (request.method === "GET" && url.pathname === "/processor/pending") {
+    if (!(await env.DB.prepare("SELECT version FROM myplus_category_reference WHERE id=1").first())) {
+      return json({ ok: true, job: null, reason: "category_reference_missing" });
+    }
     await env.DB.prepare("UPDATE reports SET status='pending',started_at=NULL WHERE status='processing' AND started_at < datetime('now','-30 minutes')").run();
     // Atomically claim the most recent cumulative report.
     const claimed = await env.DB.prepare(
@@ -865,6 +884,10 @@ async function processor(request, env, url) {
     const report = await env.DB.prepare("SELECT * FROM reports WHERE id=?").bind(reportId).first();
     if (!report || report.status !== "processing") return json({ error: "invalid_report_state" }, 409);
     let data = await request.json();
+    const reference = await env.DB.prepare("SELECT version FROM myplus_category_reference WHERE id=1").first();
+    if (!reference || data.category_reference_version !== reference.version) {
+      return json({ error: "category_reference_changed" }, 409);
+    }
     if (data.period_year !== 1405 || data.period_month !== 10 ||
         !Array.isArray(data.sellers) || !Array.isArray(data.stores) ||
         data.stores.length === 0 || Number(data.dey_rows || 0) === 0 ||
@@ -936,7 +959,7 @@ export default {
     await env.DB.prepare("UPDATE reports SET status='pending',started_at=NULL " +
       "WHERE status='processing' AND started_at < datetime('now','-30 minutes')").run();
     const result = await kickProcessor(env);
-    if (!result.ok && result.reason !== "empty" && result.reason !== "not_configured") {
+    if (!result.ok && !["empty", "not_configured", "category_reference_missing"].includes(result.reason)) {
       console.log("Automatic report retry:", result.reason);
     }
   },
