@@ -399,6 +399,7 @@ if (activationCode) {
     if (byId("login").hidden) {
       logoutView();
       notice.textContent = error.message;
+      if (error.name === "MyPlusConnectionError") byId("check-activation").hidden = false;
     }
   });
 }
