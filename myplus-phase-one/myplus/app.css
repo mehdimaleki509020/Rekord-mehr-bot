@@ -197,3 +197,31 @@ pre {
 @media (min-width: 640px) {
   .sections ul { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+.section-button {
+  padding: 0;
+  min-height: 2rem;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  text-align: start;
+  font: inherit;
+  font-weight: 700;
+}
+.coach-panel {
+  margin-block-start: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: none;
+  background: #fbf9ff;
+}
+.coach-questions { display: grid; gap: .55rem; }
+.coach-questions button { text-align: start; }
+#coach-answer {
+  margin: .85rem 0 0;
+  padding: .8rem 1rem;
+  border-radius: .8rem;
+  background: #e3f8f0;
+  color: #242248;
+  white-space: pre-line;
+}

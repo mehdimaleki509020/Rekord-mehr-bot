@@ -289,6 +289,9 @@ export async function serveMyPlus(request, env, operations) {
       ? { role, report, uploads: Boolean(myPlusReportStorage(env)) }
       : { role, report });
   }
+  if (route === "coach" && request.method === "GET" && identity.role === "seller") {
+    return json(await operations.coach(env, identity.person));
+  }
   if (route === "reports" && (identity.role === "manager" || identity.role === "uploader")) {
     if (request.method === "GET") return uploadHistory(db, identity.role === "uploader" ? userId : null);
     if (request.method === "POST") return upload(env, request, userId, operations.kick);

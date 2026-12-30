@@ -126,6 +126,8 @@ async function init(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS dey_people(seller_key TEXT PRIMARY KEY,store_key TEXT NOT NULL,store TEXT NOT NULL,seller_name TEXT NOT NULL,target_m REAL NOT NULL,dey_m REAL NOT NULL,days_elapsed INTEGER NOT NULL,report_id INTEGER NOT NULL)"),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS dey_people_store ON dey_people(store_key)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS dey_stores(store_key TEXT PRIMARY KEY,store TEXT NOT NULL,target_m REAL NOT NULL,dey_m REAL NOT NULL,days_elapsed INTEGER NOT NULL,report_id INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS myplus_coach_snapshot(id INTEGER PRIMARY KEY CHECK(id=1), report_id INTEGER NOT NULL, payload TEXT NOT NULL)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS myplus_coach_history(id INTEGER PRIMARY KEY CHECK(id=1), through_day INTEGER NOT NULL, payload TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS dey_links(user_id TEXT PRIMARY KEY,seller_key TEXT NOT NULL,linked_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS dey_autumn_archive(id INTEGER PRIMARY KEY CHECK(id=1),payload TEXT NOT NULL)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS azar_links(user_id TEXT PRIMARY KEY,seller_key TEXT NOT NULL,linked_at TEXT DEFAULT CURRENT_TIMESTAMP)"),
@@ -389,7 +391,7 @@ async function myPlusIdentity(env, userId) {
   const sellerKey = myPlusSellerKey(userId);
   if (sellerKey !== null) {
     const person = await env.DB.prepare("SELECT * FROM dey_people WHERE seller_key=?").bind(sellerKey).first();
-    return person ? { role: "seller", report: sellerMessage(person) } : null;
+    return person ? { role: "seller", report: sellerMessage(person), person } : null;
   }
   const supervisorId = myPlusSupervisorId(userId);
   if (supervisorId !== null) {
@@ -399,8 +401,31 @@ async function myPlusIdentity(env, userId) {
   return (await admin(env, { id: userId })) ? { role: "manager" } : null;
 }
 
+async function sellerCoach(env, person) {
+  const [snapshot, history] = await env.DB.batch([
+    env.DB.prepare("SELECT payload FROM myplus_coach_snapshot WHERE report_id=?").bind(person.report_id),
+    env.DB.prepare("SELECT through_day,payload FROM myplus_coach_history WHERE id=1"),
+  ]);
+  const saved = snapshot.results[0];
+  if (!saved) return { available: false };
+  const record = JSON.parse(saved.payload)[person.seller_key] ?? {
+    sales: { value: person.dey_m }, orders: { value: person.dey_m === 0 ? 0 : null },
+    basket: { value: null }, groups: { strong: null, improve: null },
+  };
+  const previous = history.results[0];
+  const day = person.days_elapsed;
+  const old = previous?.through_day >= day
+    ? JSON.parse(previous.payload)[person.seller_key]?.[day - 1]
+    : null;
+  return {
+    available: true, day, store: person.store, ...record,
+    previous: old ? { sales: old[0], orders: old[1], basket: old[1] > 0 ? old[0] / old[1] : null } : null,
+  };
+}
+
 const myPlusOperations = {
   identity: myPlusIdentity,
+  coach: sellerCoach,
   staff: (env, userId) => admin(env, { id: userId }),
   network: networkStatus,
   winners: winnersStatus,
@@ -773,10 +798,42 @@ function statementsForSnapshot(env, data, reportId) {
       ["store_key", "store", "target_m", "dey_m", "days_elapsed", "report_id"], stores),
     ...insertMany(env, "dey_people",
       ["seller_key", "store_key", "store", "seller_name", "target_m", "dey_m", "days_elapsed", "report_id"], people),
+    ...statementsForCoach(env, data.coach, reportId),
     env.DB.prepare("UPDATE reports SET status='done',processed_at=CURRENT_TIMESTAMP,matched_sellers=?,sales_m=?,note=?,file_path=NULL WHERE id=?")
       .bind(people.length, finiteAmount(data.sales_m), "دی ۱۴۰۵ | روز " + data.days_elapsed +
         " | فروشندگان " + people.length + " | شعب " + stores.length, reportId),
   ];
+}
+
+function statementsForCoach(env, coach, reportId) {
+  if (!coach?.people) return [];
+  const statements = [];
+  const snapshot = JSON.stringify(coach.people);
+  if (new TextEncoder().encode(snapshot).byteLength < 1_500_000) statements.push(env.DB.prepare(
+    "INSERT INTO myplus_coach_snapshot VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET report_id=excluded.report_id,payload=excluded.payload"
+  ).bind(reportId, snapshot));
+  if (coach.previous?.through > 0 && coach.previous?.people) {
+    const previous = JSON.stringify(coach.previous.people);
+    if (new TextEncoder().encode(previous).byteLength < 1_500_000) statements.push(env.DB.prepare(
+      "INSERT INTO myplus_coach_history VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET " +
+      "through_day=excluded.through_day,payload=excluded.payload WHERE excluded.through_day >= myplus_coach_history.through_day"
+    ).bind(coach.previous.through, previous));
+  }
+  return statements;
+}
+
+function alignCoachKeys(raw, saved) {
+  if (!raw.coach) return;
+  const identity = person => person.store_key + ":" + signature(person.seller_name);
+  const keys = new Map(saved.sellers.map(person => [identity(person), person.seller_key]));
+  const aliases = new Map(raw.sellers.map(person => [person.seller_key, keys.get(identity(person)) ?? person.seller_key]));
+  const remap = people => Object.fromEntries(Object.entries(people ?? {}).map(
+    ([key, record]) => [aliases.get(key) ?? key, record]
+  ));
+  saved.coach = { people: remap(raw.coach.people) };
+  if (raw.coach.previous) saved.coach.previous = {
+    through: raw.coach.previous.through, people: remap(raw.coach.previous.people),
+  };
 }
 
 async function processor(request, env, url) {
@@ -833,7 +890,9 @@ async function processor(request, env, url) {
     let archive;
     try {
       archive = saved ? JSON.parse(saved.payload) : freezeAutumn(data);
-      data = applyAutumn(data,archive);
+      const savedData = applyAutumn(data,archive);
+      alignCoachKeys(data, savedData);
+      data = savedData;
     } catch (e) {
       return json({error:String(e.message||e)},422);
     }
