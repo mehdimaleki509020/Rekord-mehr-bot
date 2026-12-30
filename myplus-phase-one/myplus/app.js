@@ -10,6 +10,7 @@ const errors = {
   invalid_file: "فایل فروش معتبر با پسوند XLSB انتخاب کنید.",
   file_too_large: "حجم فایل باید حداکثر ۲۰ مگابایت باشد.",
   uploads_unavailable: "بارگذاری فایل در این محیط فعال نیست.",
+  invalid_category_reference: "ساختار فایل مرجع دسته‌بندی معتبر نیست.",
 };
 const statusLabels = {
   pending: "در صف", processing: "در حال پردازش", done: "پردازش‌شده",
@@ -96,7 +97,7 @@ async function loadAccount() {
   if (canAccessUploads) {
     byId("personal").replaceChildren();
     byId("upload-form").hidden = !uploads;
-    return loadReports();
+    return role === "manager" ? Promise.all([loadReports(), loadCategoryReference()]) : loadReports();
   }
   const personal = byId("personal");
   const totals = role === "seller"
@@ -236,7 +237,31 @@ action(byId("refresh-reports"), "click", loadReports);
 action(byId("process"), "click", async () => {
   const result = await post("process");
   notice.textContent = result.ok ? "درخواست پردازش ثبت شد." :
-    result.reason === "empty" ? "فایلی در صف نیست." : "درخواست فوری ارسال نشد. فایل در صف محفوظ است.";
+    result.reason === "empty" ? "فایلی در صف نیست." :
+    result.reason === "category_reference_missing" ? "ابتدا مرجع دسته‌بندی چهارسطحی را ثبت کنید." :
+    "درخواست فوری ارسال نشد. فایل در صف محفوظ است.";
+  await loadReports();
+});
+
+function showCategoryReference(reference) {
+  const status = byId("category-reference-status");
+  status.textContent = reference ? reference.source + " · " + format.format(reference.codes) + " کد کالا" +
+    (reference.unclassified ? " · " + format.format(reference.unclassified) + " کد بدون دسته‌بندی" : "") :
+    "برای شروع پردازش فایل‌های فروش، ابتدا مرجع دسته‌بندی را ثبت کنید.";
+}
+
+async function loadCategoryReference() {
+  const { reference } = await api("category-reference");
+  if (!byId("manager").hidden) showCategoryReference(reference);
+}
+
+action(byId("category-reference-form"), "submit", async () => {
+  const file = byId("category-reference-file").files[0];
+  if (!file) return;
+  const { reference } = await api("category-reference", { method: "POST", body: file });
+  byId("category-reference-form").reset();
+  showCategoryReference(reference);
+  notice.textContent = "مرجع دسته‌بندی ثبت شد.";
   await loadReports();
 });
 action(byId("supervisor-form"), "submit", async () => {

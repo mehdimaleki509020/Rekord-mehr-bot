@@ -113,12 +113,23 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   const seller = sellerLogin.headers.get("set-cookie").split(";")[0];
 
   const person = await DB.prepare("SELECT * FROM dey_people WHERE seller_key='a:x'").first();
+  const catalog = { schema: 1, source: "مرجع آزمایشی", paths: [["خانه و آشپزخانه غیربرقی","گروه","نوع",""],["","","",""]], items: [["1",0],["2",1]] };
+  const catalogBody = { method: "POST", body: JSON.stringify(catalog) };
+  assert.equal((await request("category-reference", { session: seller, ...catalogBody })).status, 403);
+  assert.equal((await request("category-reference", { session: manager, method: "POST", body: "{}" })).status, 400);
+  const added = await request("category-reference", { session: manager, ...catalogBody });
+  assert.equal(added.status, 200);
+  const { reference } = await added.json();
+  assert.equal(reference.unclassified, 1);
+  assert.match(reference.version, /^[a-f0-9]{64}$/);
   await DB.prepare("INSERT INTO myplus_coach_snapshot VALUES(1,17,?)").bind(JSON.stringify({
-    "a:x": { sales: { value: 920, branch: [1, 1], network: [1, 2] } },
-    "b:y": { sales: { value: 780 } },
+    version: reference.version, people: {
+      "a:x": { sales: { value: 920, branch: [1, 1], network: [1, 2] } },
+      "b:y": { sales: { value: 780 } },
+    },
   })).run();
   await DB.prepare("INSERT INTO myplus_coach_history VALUES(1,12,?)").bind(JSON.stringify({
-    "a:x": Array.from({ length: 12 }, () => [800, 4]),
+    version: reference.version, people: { "a:x": Array.from({ length: 12 }, () => [800, 4]) },
   })).run();
   const coach = await (await request("coach", { session: seller })).json();
   assert.equal(coach.sales.value, 920);

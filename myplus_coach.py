@@ -49,11 +49,10 @@ class CoachSnapshot:
             entry = self.prior[seller].setdefault(day, stats())
         else:
             entry = self.current.setdefault(seller, stats())
-            label = str(item.get("group") or "").strip()
-            if normalize(label) == normalize("پذیرایی و سرو") and normalize("چینی") in normalize(item.get("subgroup")):
-                label = "ظروف چینی"
-            group = normalize(label)
-            if group:
+            path = item.get("category_path")
+            if path:
+                group = tuple(normalize(label) for label in path[:3])
+                label = path[2]
                 self.group_names.setdefault(group, label)
                 self.groups[group][seller] += amount
                 if amount > 0:
