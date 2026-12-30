@@ -157,14 +157,28 @@ export function sellerMessage(person) {
   ].join("\n");
 }
 
+function branchNetworkRank(branch, branches) {
+  const cohort = consolidateStoreReports(branches).filter(b =>
+    b.report_id === branch.report_id && Number(b.days_elapsed) === Number(branch.days_elapsed) &&
+    Number(b.days_elapsed) > 0 && b.dey_m != null && Number.isFinite(Number(b.dey_m)));
+  if (cohort.length < 5 || !cohort.some(b => b.store_key === branch.store_key)) return null;
+  const values = cohort.map(b => Number(b.dey_m));
+  const own = Number(branch.dey_m);
+  return {
+    rank: 1 + values.filter(value => value > own).length,
+    count: values.length,
+    average: values.reduce((sum, value) => sum + value, 0) / values.length,
+    highest: Math.max(...values),
+  };
+}
+
 export function branchBenchmarks(branch, branches, people) {
-  const cohort=consolidateStoreReports(branches).filter(b=>b.report_id===branch.report_id&&Number(b.days_elapsed)===Number(branch.days_elapsed)&&Number(b.days_elapsed)>0&&Number.isFinite(Number(b.dey_m)));
-  const lines=[];
-  if(cohort.length>=5&&cohort.some(b=>b.store_key===branch.store_key)){
-    const values=cohort.map(b=>Number(b.dey_m)), own=Number(branch.dey_m), max=Math.max(...values);
-    lines.push("جایگاه فروش شعبه (بازه یکسان؛ "+cohort.length+" شعبه دارای گزارش):");
-    lines.push("رتبه: "+(1+values.filter(v=>v>own).length)+" از "+values.length+" | میانگین: "+money(values.reduce((a,b)=>a+b,0)/values.length)+" | ماکسیمم: "+money(max)+" | فاصله تا اول: "+money(max-own));
-  }else lines.push("مقایسه شبکه: داده هم‌دوره کافی نیست.");
+  const network = branchNetworkRank(branch, branches);
+  const lines = [];
+  if (network) {
+    lines.push("جایگاه فروش شعبه (بازه یکسان؛ "+network.count+" شعبه دارای گزارش):");
+    lines.push("رتبه: "+network.rank+" از "+network.count+" | میانگین: "+money(network.average)+" | ماکسیمم: "+money(network.highest)+" | فاصله تا اول: "+money(network.highest-Number(branch.dey_m)));
+  } else lines.push("مقایسه شبکه: داده هم‌دوره کافی نیست.");
   if(people.length)lines.push("میانگین فروش فروشندگان دارای رکورد شعبه: "+money(people.reduce((a,p)=>a+Number(p.dey_m),0)/people.length));
   if(Number(branch.days_elapsed)===30&&Number(branch.target_m)>0)lines.push("رشد فروش نسبت به رکورد پاییز: "+((Number(branch.dey_m)/Number(branch.target_m)-1)*100).toLocaleString("fa-IR",{maximumFractionDigits:1})+"٪");
   return lines;
@@ -330,12 +344,19 @@ async function status(env, userId) {
   return sellerMessage(person);
 }
 
-async function branchPerformance(env, store) {
+async function branchData(env, store) {
   const storeKey = key(store);
   const branch = await env.DB.prepare("SELECT * FROM dey_stores WHERE store_key=?").bind(storeKey).first();
-  if (!branch) return { report: "⏳ اطلاعات فروشگاه «" + store + "» در گزارش دی یافت نشد." };
+  if (!branch) return null;
   const people = (await env.DB.prepare("SELECT * FROM dey_people WHERE store_key=?").bind(storeKey).all()).results || [];
   const branches=(await env.DB.prepare("SELECT * FROM dey_stores WHERE report_id=?").bind(branch.report_id).all()).results||[];
+  return { branch, people, branches };
+}
+
+async function branchPerformance(env, store, data) {
+  const snapshot = data === undefined ? await branchData(env, store) : data;
+  if (!snapshot) return { report: "⏳ اطلاعات فروشگاه «" + store + "» در گزارش دی یافت نشد." };
+  const { branch, people, branches } = snapshot;
   return { report: branchMessage(branch, people, branches), reportDay: branch.days_elapsed };
 }
 
@@ -403,7 +424,9 @@ async function myPlusIdentity(env, userId) {
   const supervisorId = myPlusSupervisorId(userId);
   if (supervisorId !== null) {
     const supervisor = await supervisorOf(env, supervisorId);
-    return supervisor ? { role: "supervisor", ...await branchPerformance(env, supervisor.store) } : null;
+    if (!supervisor) return null;
+    const branchSnapshot = await branchData(env, supervisor.store);
+    return { role: "supervisor", branchSnapshot, ...await branchPerformance(env, supervisor.store, branchSnapshot) };
   }
   return (await admin(env, { id: userId })) ? { role: "manager" } : null;
 }
@@ -434,9 +457,30 @@ async function sellerCoach(env, person) {
   };
 }
 
+function supervisorCoach(snapshot) {
+  if (!snapshot) return { available: false };
+  const { branch, people, branches } = snapshot;
+  const team = people.filter(person => person.report_id === branch.report_id &&
+    Number(person.days_elapsed) === Number(branch.days_elapsed));
+  return {
+    available: true,
+    role: "supervisor",
+    day: branch.days_elapsed,
+    store: branch.store,
+    sales: branch.dey_m,
+    record: branch.target_m,
+    bonus: supervisorBonus(branch.target_m, branch.dey_m),
+    network: branchNetworkRank(branch, branches),
+    team: team.map(person => ({
+      name: person.seller_name, sales: person.dey_m, target: person.target_m,
+    })),
+  };
+}
+
 const myPlusOperations = {
   identity: myPlusIdentity,
   coach: sellerCoach,
+  supervisorCoach,
   staff: (env, userId) => admin(env, { id: userId }),
   network: networkStatus,
   winners: winnersStatus,

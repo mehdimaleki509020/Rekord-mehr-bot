@@ -64,12 +64,19 @@
         </ul>
       </nav>
       <section id="coach-panel" class="coach-panel" hidden aria-label="پرسش‌های مربی من">
-        <div class="coach-questions">
+        <div class="coach-questions" id="seller-questions">
           <button type="button" data-coach="focus">امروز روی چه کاری تمرکز کنم؟</button>
           <button type="button" class="secondary" data-coach="basket">میانگین سبد غیربرقی من چقدر است؟</button>
           <button type="button" class="secondary" data-coach="orders">چند فاکتور غیربرقی داشته‌ام؟</button>
           <button type="button" class="secondary" data-coach="sales">چقدر غیربرقی فروخته‌ام؟</button>
           <button type="button" class="secondary" data-coach="groups">نقاط قوت و جای بهبود من کجاست؟</button>
+        </div>
+        <div class="coach-questions" id="supervisor-questions" hidden>
+          <button type="button" data-coach="team-focus">امروز روی چه کاری با تیم تمرکز کنم؟</button>
+          <button type="button" class="secondary" data-coach="store-sales">فروش شعبه چقدر است و چقدر تا رکورد فاصله داریم؟</button>
+          <button type="button" class="secondary" data-coach="store-rank">رتبه شعبه در شبکه چند است؟</button>
+          <button type="button" class="secondary" data-coach="team-sales">فروش هر نفر از تیم چقدر است؟</button>
+          <button type="button" class="secondary" data-coach="store-bonus">پاداش من تا این گزارش چقدر است؟</button>
         </div>
         <p id="coach-answer" role="status" hidden></p>
       </section>

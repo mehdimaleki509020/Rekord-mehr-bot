@@ -136,7 +136,14 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   assert.equal(coach.target, 800);
   assert.deepEqual(coach.previous, { sales: 800, orders: 4, basket: 200 });
   assert.equal(coach.day, 12);
-  assert.equal((await request("coach", { session: supervisor })).status, 403);
+  const supervisorResponse = await request("coach?store=ساری", { session: supervisor });
+  assert.equal(supervisorResponse.status, 200);
+  assert.equal(supervisorResponse.headers.get("Cache-Control"), "no-store");
+  assert.deepEqual(await supervisorResponse.json(), {
+    available: true, role: "supervisor", day: 12, store: "اراک",
+    sales: 920, record: 800, bonus: 0.6, network: null,
+    team: [{ name: "فروشنده اول", sales: 920, target: 800 }],
+  });
   assert.equal((await request("coach")).status, 401);
   await DB.prepare("UPDATE myplus_coach_snapshot SET report_id=16").run();
   assert.deepEqual(await (await request("coach", { session: seller })).json(), { available: false });

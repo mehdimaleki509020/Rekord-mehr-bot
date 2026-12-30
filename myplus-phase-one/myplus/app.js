@@ -20,10 +20,12 @@ const format = new Intl.NumberFormat("fa-IR");
 let confirmation;
 let reportPoll;
 let coachRequest = 0;
+let accountRole;
 
 function logoutView() {
   clearTimeout(reportPoll);
   coachRequest++;
+  accountRole = undefined;
   byId("manager").hidden = true;
   byId("sales-upload").hidden = true;
   byId("account").hidden = true;
@@ -91,6 +93,7 @@ async function loadReports() {
 
 async function loadAccount() {
   const { role, report, reportDay, uploads } = await api("me");
+  accountRole = role;
   byId("check-activation").hidden = true;
   byId("login").hidden = true;
   byId("account").hidden = false;
@@ -100,11 +103,14 @@ async function loadAccount() {
   byId("manager").hidden = role !== "manager";
   byId("process").hidden = role !== "manager";
   byId("sections").hidden = role === "uploader";
-  for (const id of ["performance-tab", "coach-tab"]) byId(id).hidden = role !== "seller";
-  for (const id of ["performance-label", "coach-label", "coach-soon"]) byId(id).hidden = role === "seller";
+  const hasCoach = role === "seller" || role === "supervisor";
+  for (const id of ["performance-tab", "coach-tab"]) byId(id).hidden = !hasCoach;
+  for (const id of ["performance-label", "coach-label", "coach-soon"]) byId(id).hidden = hasCoach;
+  byId("seller-questions").hidden = role !== "seller";
+  byId("supervisor-questions").hidden = role !== "supervisor";
   byId("performance-date").textContent = Number.isInteger(reportDay) && reportDay >= 1 && reportDay <= 30
     ? "تا " + format.format(reportDay) + " دی" : "";
-  selectCoachTab(false, role);
+  selectCoachTab(false);
   byId("sales-upload").hidden = !canAccessUploads;
   if (canAccessUploads) {
     byId("personal").replaceChildren();
@@ -148,8 +154,8 @@ function action(element, event, work) {
   });
 }
 
-function selectCoachTab(show, role = "seller") {
-  byId("title").textContent = show ? "مربی من" : roles[role];
+function selectCoachTab(show) {
+  byId("title").textContent = show ? "مربی من" : roles[accountRole];
   const date = byId("performance-date");
   date.hidden = show || !date.textContent;
   byId("personal").hidden = show;
@@ -233,6 +239,44 @@ function coachAnswer(data, question) {
   return lines.join("\n");
 }
 
+function supervisorAnswer(data, question) {
+  if (!data.available) return "هنوز گزارشی برای فروشگاه شما ثبت نشده است.";
+  const { day, store, sales, record, bonus, network, team } = data;
+  const period = day >= 1 && day <= 30 ? " تا " + format.format(day) + " دی" : "";
+  const lines = [store + period];
+  const hasRecord = record >= 0;
+  if (question === "store-sales") {
+    lines.push("فروش غیربرقی شعبه: " + coachMoney(sales));
+    if (hasRecord) {
+      lines.push("رکورد ماهانه پاییز: " + coachMoney(record));
+      if (sales < record) lines.push("فاصله تا رکورد: " + coachMoney(record - sales));
+      else if (sales > record) lines.push("فروش مازاد بر رکورد: " + coachMoney(sales - record));
+      else lines.push("فروش شعبه به رکورد پاییز رسیده است.");
+    } else lines.push("رکورد پاییز شعبه هنوز تعیین نشده است.");
+  } else if (question === "store-rank") {
+    lines.push(network
+      ? "رتبه فروش شعبه در شبکه: " + format.format(network.rank) + " از " + format.format(network.count) + " شعبه دارای گزارش هم‌دوره"
+      : "برای محاسبه رتبه، گزارش هم‌دوره شعب کافی نیست.");
+  } else if (question === "team-sales") {
+    if (!team.length) lines.push("در این بازه فروشنده‌ای با رکورد هم‌دوره برای شعبه ثبت نشده است.");
+    for (const person of team) lines.push(person.name + " · " + coachMoney(person.sales));
+  } else if (question === "store-bonus") {
+    lines.push(hasRecord ? "پاداش محاسبه‌شده تا این گزارش: " + coachMoney(bonus)
+      : "محاسبه پاداش پس از تعیین رکورد پاییز شعبه انجام می‌شود.");
+    if (hasRecord && sales <= record) lines.push("پاداش از فروش مازاد بر رکورد پاییز محاسبه می‌شود.");
+  } else {
+    const next = team.filter(person => person.target > 0 && person.sales > 0 && person.sales < person.target)
+      .sort((a, b) => (a.target - a.sales) - (b.target - b.sales))[0];
+    if (day === 30) lines.push("این گزارش مربوط به پایان دی است. با تیم مرور کنید کدام فروشندگان به هدف خود رسیدند و چه کاری به آن‌ها کمک کرد.");
+    else if (next) {
+      lines.push(next.name + " در میان فروشندگان دارای فروش زیر هدف، کمترین فاصله را تا هدف شخصی دارد (" +
+        coachMoney(next.target - next.sales) + ").");
+      lines.push("امروز با او خریدهای ناتمام غیربرقی را مرور کنید و برای پیگیری هر خرید یک اقدام مشخص تعیین کنید.");
+    } else lines.push("در جلسه کوتاه تیم، خریدهای ناتمام غیربرقی را مرور کنید و برای پیگیری هر خرید یک نفر تعیین کنید.");
+  }
+  return lines.join("\n");
+}
+
 byId("coach-tab").addEventListener("click", () => selectCoachTab(true));
 byId("performance-tab").addEventListener("click", () => selectCoachTab(false));
 for (const button of document.querySelectorAll("[data-coach]")) {
@@ -243,7 +287,10 @@ for (const button of document.querySelectorAll("[data-coach]")) {
     answer.hidden = false;
     try {
       const data = await api("coach");
-      if (request === coachRequest) answer.textContent = coachAnswer(data, button.dataset.coach);
+      if (request === coachRequest) {
+        const renderAnswer = accountRole === "supervisor" ? supervisorAnswer : coachAnswer;
+        answer.textContent = renderAnswer(data, button.dataset.coach);
+      }
     } catch (error) {
       if (request === coachRequest) answer.textContent = error.message;
     }
