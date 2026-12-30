@@ -63,6 +63,7 @@ section {
   font-weight: 700;
 }
 h1 { margin: 0 0 .75rem; font-size: clamp(1.35rem, 5vw, 1.8rem); line-height: 1.45; }
+#performance-date { margin: -.45rem 0 .8rem; color: var(--muted); font-size: .82rem; }
 h2 { font-size: 1.1rem; margin-block: 1.5rem .55rem; }
 p { margin-block: .6rem; }
 form { display: grid; gap: .55rem; margin-block: 1rem; }

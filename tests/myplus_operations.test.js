@@ -141,11 +141,11 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   assert.deepEqual(await (await request("coach", { session: seller })).json(), { available: false });
   const actual = await request("me", { session: seller });
   assert.equal(actual.headers.get("Cache-Control"), "no-store");
-  assert.deepEqual(await actual.json(), { role: "seller", report: sellerMessage(person) });
+  assert.deepEqual(await actual.json(), { role: "seller", report: sellerMessage(person), reportDay: 12 });
   const branch = await DB.prepare("SELECT * FROM dey_stores WHERE store_key='اراک'").first();
   const branches = (await DB.prepare("SELECT * FROM dey_stores").all()).results;
   const team = await (await request("me", { session: supervisor })).json();
-  assert.deepEqual(team, { role: "supervisor", report: branchMessage(branch, [person], branches) });
+  assert.deepEqual(team, { role: "supervisor", report: branchMessage(branch, [person], branches), reportDay: 12 });
   assert.doesNotMatch(team.report, /فروشنده دوم/);
   assert.equal((await request("branch?name=ساری", { session: supervisor })).status, 403);
   assert.equal((await request("winners", { session: seller })).status, 403);
@@ -235,7 +235,7 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   assert.deepEqual(redeems.map(response => response.status).sort(), [200, 401]);
   const direct = redeems.find(response => response.ok).headers.get("set-cookie").split(";")[0];
   const directProfile = await (await request("me", { session: direct })).json();
-  assert.deepEqual(directProfile, { role: "seller", report: sellerMessage({ target_m: 600, dey_m: 650 }) });
+  assert.deepEqual(directProfile, { role: "seller", report: sellerMessage({ target_m: 600, dey_m: 650 }), reportDay: 12 });
   assert.equal((await request("network", { session: direct })).status, 403);
   const pendingInvite = await (await issue()).json();
   assert.equal((await request("activation-revoke", { session: manager, ...issueOptions })).status, 200);

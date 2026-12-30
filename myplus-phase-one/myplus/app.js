@@ -30,6 +30,8 @@ function logoutView() {
   byId("logout").hidden = true;
   byId("login").hidden = false;
   byId("personal").replaceChildren();
+  byId("performance-date").textContent = "";
+  byId("performance-date").hidden = true;
   byId("coach-answer").textContent = "";
   byId("coach-answer").hidden = true;
   byId("reports").replaceChildren();
@@ -88,7 +90,7 @@ async function loadReports() {
 }
 
 async function loadAccount() {
-  const { role, report, uploads } = await api("me");
+  const { role, report, reportDay, uploads } = await api("me");
   byId("check-activation").hidden = true;
   byId("login").hidden = true;
   byId("account").hidden = false;
@@ -100,6 +102,8 @@ async function loadAccount() {
   byId("sections").hidden = role === "uploader";
   for (const id of ["performance-tab", "coach-tab"]) byId(id).hidden = role !== "seller";
   for (const id of ["performance-label", "coach-label", "coach-soon"]) byId(id).hidden = role === "seller";
+  byId("performance-date").textContent = Number.isInteger(reportDay) && reportDay >= 1 && reportDay <= 30
+    ? "تا " + format.format(reportDay) + " دی" : "";
   selectCoachTab(false, role);
   byId("sales-upload").hidden = !canAccessUploads;
   if (canAccessUploads) {
@@ -146,6 +150,8 @@ function action(element, event, work) {
 
 function selectCoachTab(show, role = "seller") {
   byId("title").textContent = show ? "مربی من" : roles[role];
+  const date = byId("performance-date");
+  date.hidden = show || !date.textContent;
   byId("personal").hidden = show;
   byId("coach-panel").hidden = !show;
   byId(show ? "performance-section" : "coach-section").removeAttribute("aria-current");

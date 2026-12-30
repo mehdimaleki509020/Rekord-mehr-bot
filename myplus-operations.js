@@ -334,10 +334,10 @@ export async function serveMyPlus(request, env, operations) {
   const identity = await operations.identity(env, userId);
   if (!identity) return json({ error: "forbidden" }, 403);
   if (route === "me" && request.method === "GET") {
-    const { role, report } = identity;
+    const { role, report, reportDay } = identity;
     return json(role === "manager" || role === "uploader"
       ? { role, report, uploads: Boolean(myPlusReportStorage(env)) }
-      : { role, report });
+      : { role, report, reportDay });
   }
   if (route === "coach" && request.method === "GET" && identity.role === "seller") {
     return json(await operations.coach(env, identity.person));

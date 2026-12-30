@@ -330,13 +330,17 @@ async function status(env, userId) {
   return sellerMessage(person);
 }
 
-async function branchStatus(env, store) {
+async function branchPerformance(env, store) {
   const storeKey = key(store);
   const branch = await env.DB.prepare("SELECT * FROM dey_stores WHERE store_key=?").bind(storeKey).first();
-  if (!branch) return "⏳ اطلاعات فروشگاه «" + store + "» در گزارش دی یافت نشد.";
+  if (!branch) return { report: "⏳ اطلاعات فروشگاه «" + store + "» در گزارش دی یافت نشد." };
   const people = (await env.DB.prepare("SELECT * FROM dey_people WHERE store_key=?").bind(storeKey).all()).results || [];
   const branches=(await env.DB.prepare("SELECT * FROM dey_stores WHERE report_id=?").bind(branch.report_id).all()).results||[];
-  return branchMessage(branch, people, branches);
+  return { report: branchMessage(branch, people, branches), reportDay: branch.days_elapsed };
+}
+
+async function branchStatus(env, store) {
+  return (await branchPerformance(env, store)).report;
 }
 
 async function networkStatus(env) {
@@ -394,12 +398,12 @@ async function myPlusIdentity(env, userId) {
   const sellerKey = myPlusSellerKey(userId);
   if (sellerKey !== null) {
     const person = await env.DB.prepare("SELECT * FROM dey_people WHERE seller_key=?").bind(sellerKey).first();
-    return person ? { role: "seller", report: sellerMessage(person), person } : null;
+    return person ? { role: "seller", report: sellerMessage(person), reportDay: person.days_elapsed, person } : null;
   }
   const supervisorId = myPlusSupervisorId(userId);
   if (supervisorId !== null) {
     const supervisor = await supervisorOf(env, supervisorId);
-    return supervisor ? { role: "supervisor", report: await branchStatus(env, supervisor.store) } : null;
+    return supervisor ? { role: "supervisor", ...await branchPerformance(env, supervisor.store) } : null;
   }
   return (await admin(env, { id: userId })) ? { role: "manager" } : null;
 }
