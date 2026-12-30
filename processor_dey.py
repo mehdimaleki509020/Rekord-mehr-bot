@@ -4,8 +4,11 @@ import argparse, json, sys
 from pathlib import Path
 from processor_azar import normalize, compact, name_signature, int_value, float_value, CATEGORY, RIAL_PER_MILLION_TOMAN, REQUIRED_HEADERS
 
+from myplus_coach import CoachSnapshot
+
 def aggregate(rows):
     stores, sellers = {}, {}
+    coach = CoachSnapshot()
     days = {m:set() for m in (7,8,9,10)}
     counts = {m:0 for m in days}
     for item in rows:
@@ -25,12 +28,13 @@ def aggregate(rows):
         if not physical or not nk: continue
         p = sellers.setdefault((sk,nk),{"store":store,"store_key":sk,"seller_name":seller,"amounts":[0.0]*4})
         p["amounts"][month-7] += amount
+        coach.add(item, (sk, nk), month, day, amount)
     if not counts[10] or not days[10]: raise ValueError("اطلاعات فروش دی ۱۴۰۵ با روز معتبر در فایل یافت نشد.")
     for p in sellers.values(): p["seller_key"] = p["store_key"] + ":" + compact(p["seller_name"])
     history_complete = all(counts[m] and max(days[m],default=0)==30 for m in (7,8,9))
     return {"period_year":1405,"period_month":10,"days_elapsed":max(days[10]),"dey_rows":counts[10],
             "history_complete":history_complete,"history_days":{m:max(days[m],default=0) for m in (7,8,9)},
-            "sellers":list(sellers.values()),"stores":list(stores.values()),
+            "sellers":list(sellers.values()),"stores":list(stores.values()),"coach":coach.finish(sellers),
             "sales_m":sum(s["amounts"][3] for s in stores.values())}
 
 def process_file(path):
@@ -50,15 +54,16 @@ def process_file(path):
                 return i
             amount,year,month,day = map(col,("خالص+کارمزد صحیح","سال","شماره ماه","روز"))
             store,seller,category,channel = map(col,("نام فروشگاه","مشاور فروش","PH11","Dis. Chl"))
+            order,group,subgroup = (index.get(normalize(name)) for name in ("شماره سفارش","PH21","PH31"))
             def records():
                 with open_workbook(str(path)) as source:
                     with source.get_sheet(1) as raw:
                         for number,row in enumerate(raw.rows(),1):
                             if number<=header: continue
                             values=[c.v for c in row]
-                            def get(i): return values[i] if i<len(values) else None
+                            def get(i): return values[i] if i is not None and i<len(values) else None
                             if normalize(get(category))!=normalize(CATEGORY): continue
-                            yield {"year":get(year),"month":get(month),"day":get(day),"store":get(store),"seller":get(seller),"channel":get(channel),"amount_m":float_value(get(amount))/RIAL_PER_MILLION_TOMAN}
+                            yield {"year":get(year),"month":get(month),"day":get(day),"store":get(store),"seller":get(seller),"channel":get(channel),"order":get(order),"group":get(group),"subgroup":get(subgroup),"amount_m":float_value(get(amount))/RIAL_PER_MILLION_TOMAN}
             return aggregate(records())
 
 if __name__=="__main__":

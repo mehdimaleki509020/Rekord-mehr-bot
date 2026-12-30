@@ -18,15 +18,19 @@ const statusLabels = {
 const format = new Intl.NumberFormat("fa-IR");
 let confirmation;
 let reportPoll;
+let coachRequest = 0;
 
 function logoutView() {
   clearTimeout(reportPoll);
+  coachRequest++;
   byId("manager").hidden = true;
   byId("sales-upload").hidden = true;
   byId("account").hidden = true;
   byId("logout").hidden = true;
   byId("login").hidden = false;
   byId("personal").replaceChildren();
+  byId("coach-answer").textContent = "";
+  byId("coach-answer").hidden = true;
   byId("reports").replaceChildren();
   byId("pending").textContent = "";
   byId("report").textContent = "";
@@ -85,6 +89,9 @@ async function loadAccount() {
   byId("manager").hidden = role !== "manager";
   byId("process").hidden = role !== "manager";
   byId("sections").hidden = role === "uploader";
+  for (const id of ["performance-tab", "coach-tab"]) byId(id).hidden = role !== "seller";
+  for (const id of ["performance-label", "coach-label", "coach-soon"]) byId(id).hidden = role === "seller";
+  selectCoachTab(false, role);
   byId("sales-upload").hidden = !canAccessUploads;
   if (canAccessUploads) {
     byId("personal").replaceChildren();
@@ -125,6 +132,75 @@ function action(element, event, work) {
     try { await work(); }
     catch (error) { notice.textContent = error.message; }
     finally { button.disabled = false; }
+  });
+}
+
+function selectCoachTab(show, role = "seller") {
+  byId("title").textContent = show ? "مربی متنی" : roles[role];
+  byId("personal").hidden = show;
+  byId("coach-panel").hidden = !show;
+  byId(show ? "performance-section" : "coach-section").removeAttribute("aria-current");
+  byId(show ? "coach-section" : "performance-section").setAttribute("aria-current", "page");
+}
+
+const coachFormat = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
+const coachMoney = value => coachFormat.format(value) + " میلیون تومان";
+const coachRank = rank => coachFormat.format(rank[0]) + " از " + coachFormat.format(rank[1]) + " نفر";
+
+function coachAnswer(data, question) {
+  if (!data.available) return "هنوز گزارش تحلیل فروش برای حساب شما آماده نیست.";
+  const date = "تا " + coachFormat.format(data.day) + " دی، بر اساس آخرین گزارش";
+  if (question === "groups") {
+    const { strong, improve } = data.groups;
+    const lines = [
+      strong && "جایگاه بهتر: " + strong.name + "، با " + coachMoney(strong.value) + " فروش و رتبه " + coachRank(strong.network) + " در شبکه.",
+      improve && "جای بهبود: " + improve.name + "، با " + coachMoney(improve.value) + " فروش و رتبه " + coachRank(improve.network) + " در شبکه.",
+    ].filter(Boolean);
+    return [date, ...lines, ...(lines.length ? [] : ["داده کافی برای مقایسه گروه‌های کالا وجود ندارد."])].join("\n");
+  }
+  const metric = data[question];
+  if (metric.value == null) return date + "\nداده فاکتور برای محاسبه این شاخص کافی نیست.";
+  const labels = {
+    basket: "میانگین سبد غیربرقی تو " + coachMoney(metric.value) + " است.",
+    orders: "تا این تاریخ " + coachFormat.format(metric.value) + " فاکتور غیربرقی داشته‌ای.",
+    sales: coachMoney(metric.value) + " فروش خالص غیربرقی داشته‌ای.",
+  };
+  const lines = [date, labels[question]];
+  const previous = data.previous?.[question];
+  if (previous != null) {
+    const difference = metric.value - previous;
+    if (question === "orders") {
+      lines.push(difference === 0 ? "تعداد فاکتور با همین روز ماه قبل برابر است." :
+        coachFormat.format(Math.abs(difference)) + " فاکتور " + (difference > 0 ? "بیشتر" : "کمتر") + " از همین روز ماه قبل.");
+    } else if (previous > 0) {
+      const percent = 100 * difference / previous;
+      lines.push(Math.abs(percent) < .05 ? "با همین روز ماه قبل تقریباً برابر است." :
+        coachFormat.format(Math.abs(percent)) + "٪ " + (percent > 0 ? "رشد" : "افت") + " نسبت به همین روز ماه قبل.");
+    } else {
+      lines.push("مبلغ همین بازه در ماه قبل: " + coachMoney(previous) + ".");
+    }
+  } else {
+    lines.push("داده هم‌دوره ماه قبل برای مقایسه در دسترس نیست.");
+  }
+  if (metric.branch) lines.push("رتبه در " + data.store + ": " + coachRank(metric.branch) + ".");
+  if (metric.network) lines.push("رتبه در شبکه: " + coachRank(metric.network) + ".");
+  return lines.join("\n");
+}
+
+byId("coach-tab").addEventListener("click", () => selectCoachTab(true));
+byId("performance-tab").addEventListener("click", () => selectCoachTab(false));
+for (const button of document.querySelectorAll("[data-coach]")) {
+  action(button, "click", async () => {
+    const request = ++coachRequest;
+    const answer = byId("coach-answer");
+    answer.textContent = "در حال خواندن آخرین گزارش…";
+    answer.hidden = false;
+    try {
+      const data = await api("coach");
+      if (request === coachRequest) answer.textContent = coachAnswer(data, button.dataset.coach);
+    } catch (error) {
+      if (request === coachRequest) answer.textContent = error.message;
+    }
   });
 }
 

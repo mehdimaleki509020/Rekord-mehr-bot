@@ -113,6 +113,21 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   const seller = sellerLogin.headers.get("set-cookie").split(";")[0];
 
   const person = await DB.prepare("SELECT * FROM dey_people WHERE seller_key='a:x'").first();
+  await DB.prepare("INSERT INTO myplus_coach_snapshot VALUES(1,17,?)").bind(JSON.stringify({
+    "a:x": { sales: { value: 920, branch: [1, 1], network: [1, 2] } },
+    "b:y": { sales: { value: 780 } },
+  })).run();
+  await DB.prepare("INSERT INTO myplus_coach_history VALUES(1,12,?)").bind(JSON.stringify({
+    "a:x": Array.from({ length: 12 }, () => [800, 4]),
+  })).run();
+  const coach = await (await request("coach", { session: seller })).json();
+  assert.equal(coach.sales.value, 920);
+  assert.deepEqual(coach.previous, { sales: 800, orders: 4, basket: 200 });
+  assert.equal(coach.day, 12);
+  assert.equal((await request("coach", { session: supervisor })).status, 403);
+  assert.equal((await request("coach")).status, 401);
+  await DB.prepare("UPDATE myplus_coach_snapshot SET report_id=16").run();
+  assert.deepEqual(await (await request("coach", { session: seller })).json(), { available: false });
   const actual = await request("me", { session: seller });
   assert.equal(actual.headers.get("Cache-Control"), "no-store");
   assert.deepEqual(await actual.json(), { role: "seller", report: sellerMessage(person) });

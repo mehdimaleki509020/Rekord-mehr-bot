@@ -55,12 +55,21 @@
       <div id="personal"></div>
       <nav id="sections" class="sections" aria-label="بخش‌های مای‌پلاس">
         <ul>
-          <li aria-current="page"><span class="section-icon" aria-hidden="true">▥</span><strong>عملکرد ماه</strong></li>
-          <li><span class="section-icon" aria-hidden="true">…</span><span>مربی متنی</span><small>به‌زودی</small></li>
+          <li aria-current="page" id="performance-section"><span class="section-icon" aria-hidden="true">▥</span><strong id="performance-label">عملکرد ماه</strong><button id="performance-tab" class="section-button" type="button" aria-controls="personal" hidden>عملکرد ماه</button></li>
+          <li id="coach-section"><span class="section-icon" aria-hidden="true">…</span><span id="coach-label">مربی متنی</span><small id="coach-soon">به‌زودی</small><button id="coach-tab" class="section-button" type="button" aria-controls="coach-panel" hidden>مربی متنی</button></li>
           <li><span class="section-icon" aria-hidden="true">∿</span><span>مربی صوتی</span><small>به‌زودی</small></li>
           <li><span class="section-icon" aria-hidden="true">▤</span><span>آموزش و بانک دانش</span><small>به‌زودی</small></li>
         </ul>
       </nav>
+      <section id="coach-panel" class="coach-panel" hidden aria-label="پرسش‌های مربی متنی">
+        <div class="coach-questions">
+          <button type="button" class="secondary" data-coach="basket">میانگین سبد غیربرقی من چقدر است؟</button>
+          <button type="button" class="secondary" data-coach="orders">چند فاکتور غیربرقی داشته‌ام؟</button>
+          <button type="button" class="secondary" data-coach="sales">چقدر غیربرقی فروخته‌ام؟</button>
+          <button type="button" class="secondary" data-coach="groups">نقاط قوت و جای بهبود من کجاست؟</button>
+        </div>
+        <p id="coach-answer" role="status" hidden></p>
+      </section>
       <details id="sales-upload" class="install" open hidden>
         <summary>بارگذاری فایل فروش</summary>
         <form id="upload-form">

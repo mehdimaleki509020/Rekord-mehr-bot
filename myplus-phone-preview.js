@@ -19,6 +19,18 @@ async function seed(env) {
     db.prepare("INSERT OR IGNORE INTO dey_people VALUES('a:1','اراک','اراک','فروشنده نمونه',800,920,12,1),('a:2','اراک','اراک','همکار نمونه',670,640,12,1)"),
     db.prepare("INSERT OR IGNORE INTO dey_links(user_id,seller_key) VALUES('701','a:1')"),
     db.prepare("INSERT OR IGNORE INTO supervisors(user_id,store,store_key,display_name) VALUES('901','اراک','اراک','سوپروایزر نمونه')"),
+    db.prepare("INSERT OR IGNORE INTO myplus_coach_snapshot VALUES(1,1,?)").bind(JSON.stringify({
+      "a:1": {
+        sales: { value: 920, branch: [1, 2], network: [1, 2] },
+        orders: { value: 16, branch: [2, 2], network: [2, 2] },
+        basket: { value: 57.5, branch: [1, 2], network: [1, 2] },
+        groups: { strong: { name: "پخت و پز", value: 610, network: [1, 4] },
+          improve: { name: "ظروف چینی", value: 75, network: [4, 4] } },
+      },
+    })),
+    db.prepare("INSERT OR IGNORE INTO myplus_coach_history VALUES(1,12,?)").bind(JSON.stringify({
+      "a:1": Array.from({ length: 12 }, () => [800, 14]),
+    })),
     ...previewAccounts.map(([id, hash]) => db.prepare(
       "INSERT OR IGNORE INTO myplus_accounts(user_id,code_hash) VALUES(?,?)"
     ).bind(id, hash)),
