@@ -46,8 +46,15 @@ function logoutView() {
 }
 
 async function api(endpoint, options) {
-  const response = await fetch("./api/" + endpoint, { cache: "no-store", ...options });
-  const result = await response.json();
+  let response, result;
+  try {
+    response = await fetch("./api/" + endpoint, { cache: "no-store", ...options });
+    result = await response.json();
+  } catch (error) {
+    const failure = new Error("ارتباط با مای‌پلاس برقرار نشد. اگر صفحه را در بله باز کرده‌اید، لینک را مستقیم در Safari یا Chrome باز کنید.");
+    failure.name = "MyPlusConnectionError";
+    throw failure;
+  }
   if (!response.ok) {
     if (result.error === "unauthenticated" || (endpoint === "me" && result.error === "forbidden")) logoutView();
     throw new Error(errors[result.error] || "درخواست انجام نشد. دوباره تلاش کنید.");
@@ -82,6 +89,7 @@ async function loadReports() {
 
 async function loadAccount() {
   const { role, report, uploads } = await api("me");
+  byId("check-activation").hidden = true;
   byId("login").hidden = true;
   byId("account").hidden = false;
   byId("logout").hidden = false;
@@ -211,10 +219,22 @@ function showReport(id, report) {
 }
 
 action(byId("activate-form"), "submit", async () => {
-  await post("activate", { code: byId("activation-code").value });
+  try {
+    await post("activate", { code: byId("activation-code").value });
+  } catch (error) {
+    if (error.name === "MyPlusConnectionError") byId("check-activation").hidden = false;
+    throw error;
+  }
   byId("activate-form").reset();
-  await loadAccount();
+  try {
+    await loadAccount();
+  } catch (error) {
+    if (error.name !== "MyPlusConnectionError") throw error;
+    byId("check-activation").hidden = false;
+    throw new Error("کد پذیرفته شد. برای باز کردن حساب، «بررسی وضعیت ورود» را بزنید.");
+  }
 });
+action(byId("check-activation"), "click", loadAccount);
 action(byId("logout"), "click", async () => { await post("logout"); logoutView(); });
 for (const button of document.querySelectorAll("[data-report]")) {
   action(button, "click", async () => showReport("report", (await api(button.dataset.report)).report));
@@ -372,7 +392,12 @@ if (activationCode) {
       await loadAccount();
     });
   }
-  loadAccount().catch(error => { if (byId("login").hidden) notice.textContent = error.message; });
+  loadAccount().catch(error => {
+    if (byId("login").hidden) {
+      logoutView();
+      notice.textContent = error.message;
+    }
+  });
 }
 
 const installed = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone;
