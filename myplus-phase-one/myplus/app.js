@@ -161,9 +161,7 @@ function coachAnswer(data, question) {
   const date = "تا " + coachFormat.format(data.day) + " دی، بر اساس آخرین گزارش";
   if (question === "groups") {
     const { strong, improve } = data.groups;
-    const groupLabel = group => (group.path?.join(" ← ") || group.name) +
-      (group.origin === "sales_file" ? " (مرجع: فایل فروش، کد خارج از مرجع چهارسطحی)" :
-        " (مرجع: دسته‌بندی چهارسطحی)");
+    const groupLabel = group => group.path?.join(" ← ") || group.name;
     const lines = [
       strong && "جایگاه بهتر: " + groupLabel(strong) + "، با " + coachMoney(strong.value) + " فروش و رتبه " + coachRank(strong.network) + " در شبکه.",
       improve && "جای بهبود: " + groupLabel(improve) + "، با " + coachMoney(improve.value) + " فروش و رتبه " + coachRank(improve.network) + " در شبکه.",
