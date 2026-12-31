@@ -1,4 +1,4 @@
-const shellCache = "myplus-shell-1";
+const shellCache = "myplus-shell-2";
 const home = "/myplus/";
 const shellAssets = [
   home,

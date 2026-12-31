@@ -226,3 +226,39 @@ pre {
   color: #242248;
   white-space: pre-line;
 }
+
+/* The approved My+ lockup keeps English left-to-right even in Persian. */
+#login {
+  color: #503773;
+  background: linear-gradient(160deg, #f8f3fc, #f0ebf9);
+  border-color: #e6dcef;
+}
+#login p { color: #625670; }
+.login-intro { text-align: center; }
+.myplus-wordmark { display: flex; justify-content: center; align-items: flex-start; gap: .06em; direction: ltr; font: 800 clamp(3.9rem, 18vw, 5.7rem)/1.04 "Segoe UI", system-ui, sans-serif; letter-spacing: -.08em; color: #7954b3; }
+.myplus-wordmark sup { color: #389f82; font-size: .63em; line-height: 1; position: relative; top: -.1em; letter-spacing: 0; }
+.brand-philosophy { margin: .25rem 0; color: #7954b3; }
+#login .login-purpose { color: #675778; margin-bottom: 1rem; }
+#login-story { border-top: 1px solid #ded4ea; padding-top: .6rem; }
+#login-story h2 { font-size: 1.22rem; margin-block: .45rem .6rem; }
+#login-story p { margin-block: .6rem; }
+.login-promise { font-weight: 700; }
+.welcome-offer, .wallet-welcome { text-align: center; display: grid; gap: .18rem; padding: 1rem; background: #e5f0e8; color: #286647; border: 1px solid #c9e6d5; border-radius: 1.1rem; margin-block: 1.15rem; }
+.gift-icon, .wallet-welcome > span { font-size: 2rem; }
+.welcome-offer strong, .wallet-welcome strong { font-size: clamp(1.55rem, 6vw, 2rem); }
+.welcome-offer small { font-size: .78rem; }
+#login-title { margin: 1.15rem 0 .4rem; }
+#login button { color: #fff; background: #7956a8; border-color: #7956a8; }
+#login :focus-visible { outline-color: #7956a8; }
+.wallet-welcome h2 { margin: .1rem 0; }
+.wallet-welcome p { margin: .4rem 0; }
+.wallet-total { display: grid; gap: .35rem; padding: 1.2rem .7rem; border-radius: 1rem; background: #e0f3e8; text-align: center; color: #286647; }
+.wallet-total strong { font-size: clamp(1.35rem, 5.5vw, 2rem); }
+.wallet-items { margin: .8rem 0; }
+.wallet-items > div { display: flex; align-items: center; justify-content: space-between; gap: .7rem; padding: .8rem 0; border-bottom: 1px solid var(--border); }
+.wallet-items dd { margin: 0; font-weight: 750; text-align: end; }
+.wallet-items small { display: block; color: var(--muted); font-size: .76rem; }
+.wallet-note { font-size: .8rem; color: var(--muted); }
+.wallet-soon { display: flex; justify-content: space-between; color: var(--muted); font-size: .85rem; padding: .7rem 0; }
+#wallet-refresh { width: 100%; }
+#activity, #welcome-admin { margin-block-end: .85rem; }

@@ -10,6 +10,8 @@ const errors = {
   invalid_file: "فایل فروش معتبر با پسوند XLSB انتخاب کنید.",
   file_too_large: "حجم فایل باید حداکثر ۲۰ مگابایت باشد.",
   uploads_unavailable: "بارگذاری فایل در این محیط فعال نیست.",
+  wallet_identity_review: "هویت حساب نیاز به بررسی مدیر دارد. هدیه جدید ثبت نشد.",
+  wallet_unavailable: "کیف پول فعلاً در دسترس نیست. دوباره تلاش کنید.",
   invalid_category_reference: "ساختار فایل مرجع دسته‌بندی معتبر نیست.",
 };
 const statusLabels = {
@@ -22,11 +24,19 @@ let reportPoll;
 let coachRequest = 0;
 let accountRole;
 let activityRows = [];
+let walletEpoch = 0;
 
 function logoutView() {
   clearTimeout(reportPoll);
   coachRequest++;
+  walletEpoch++;
   accountRole = undefined;
+  byId("wallet-section").hidden = true;
+  byId("wallet-welcome").hidden = true;
+  byId("wallet-panel").hidden = true;
+  byId("wallet-data").hidden = true;
+  for (const id of ["wallet-status", "wallet-total", "wallet-gift", "wallet-promotion", "welcome-admin-result"]) byId(id).textContent = "";
+  byId("welcome-admin").open = false;
   byId("manager").hidden = true;
   byId("sales-upload").hidden = true;
   byId("account").hidden = true;
@@ -115,7 +125,9 @@ async function loadAccount() {
   byId("supervisor-questions").hidden = role !== "supervisor";
   byId("performance-date").textContent = Number.isInteger(reportDay) && reportDay >= 1 && reportDay <= 30
     ? "تا " + format.format(reportDay) + " دی" : "";
-  selectCoachTab(false);
+  byId("wallet-section").hidden = !hasCoach;
+  if (hasCoach) void loadWallet();
+  selectAccountSection("performance");
   byId("sales-upload").hidden = !canAccessUploads;
   if (canAccessUploads) {
     byId("personal").replaceChildren();
@@ -159,14 +171,18 @@ function action(element, event, work) {
   });
 }
 
-function selectCoachTab(show) {
-  byId("title").textContent = show ? "مربی من" : roles[accountRole];
+function selectAccountSection(section) {
+  const titles = { performance: roles[accountRole], coach: "مربی من", wallet: "کیف پول من" };
+  byId("title").textContent = titles[section];
   const date = byId("performance-date");
-  date.hidden = show || !date.textContent;
-  byId("personal").hidden = show;
-  byId("coach-panel").hidden = !show;
-  byId(show ? "performance-section" : "coach-section").removeAttribute("aria-current");
-  byId(show ? "coach-section" : "performance-section").setAttribute("aria-current", "page");
+  date.hidden = section !== "performance" || !date.textContent;
+  for (const [name, panel] of [["performance", "personal"], ["coach", "coach-panel"], ["wallet", "wallet-panel"]]) {
+    const selected = name === section;
+    byId(panel).hidden = !selected;
+    const nav = byId(name + "-section");
+    if (selected) nav.setAttribute("aria-current", "page");
+    else nav.removeAttribute("aria-current");
+  }
 }
 
 const coachFormat = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1 });
@@ -282,8 +298,69 @@ function supervisorAnswer(data, question) {
   return lines.join("\n");
 }
 
-byId("coach-tab").addEventListener("click", () => selectCoachTab(true));
-byId("performance-tab").addEventListener("click", () => selectCoachTab(false));
+for (const section of ["performance", "coach", "wallet"]) {
+  byId(section + "-tab").addEventListener("click", () => {
+    selectAccountSection(section);
+    if (section === "wallet") void loadWallet();
+  });
+}
+
+const walletMoney = value => format.format(value) + " تومان";
+async function loadWallet() {
+  if (!["seller", "supervisor"].includes(accountRole)) return;
+  const epoch = ++walletEpoch;
+  byId("wallet-status").textContent = "در حال دریافت کیف پول…";
+  try {
+    const data = await post("wallet");
+    if (epoch !== walletEpoch) return;
+    byId("wallet-total").textContent = walletMoney(data.total);
+    byId("wallet-gift").textContent = walletMoney(data.welcome);
+    byId("wallet-promotion").textContent = data.promotion === null ? "در انتظار گزارش" : walletMoney(data.promotion);
+    byId("wallet-month").firstChild.textContent = "🏆 پاداش پروموشن " + data.month + " ";
+    byId("wallet-promotion-date").textContent = Number.isInteger(data.reportDay) && data.reportDay > 0
+      ? "تا " + format.format(data.reportDay) + " دی · غیرقطعی" : "تا آخرین گزارش · غیرقطعی";
+    byId("wallet-status").textContent = "";
+    byId("wallet-data").hidden = false;
+    byId("wallet-welcome").hidden = !data.showWelcome;
+  } catch (error) {
+    if (epoch === walletEpoch) {
+      byId("wallet-data").hidden = true;
+      byId("wallet-status").textContent = error.message;
+    }
+  }
+}
+
+action(byId("wallet-refresh"), "click", loadWallet);
+action(byId("welcome-open-wallet"), "click", async () => {
+  selectAccountSection("wallet");
+  await post("wallet-acknowledge");
+  // Invalidate any in-flight wallet request that could redisplay the announcement.
+  walletEpoch++;
+  byId("wallet-welcome").hidden = true;
+  await loadWallet();
+});
+
+async function loadWelcomeAdmin() {
+  const panel = byId("welcome-admin-result");
+  panel.textContent = "در حال دریافت…";
+  try {
+    const { count, total, recipients } = await api("wallet-summary");
+    if (accountRole !== "manager") return;
+    panel.textContent = [
+      "تعداد دریافت‌کنندگان: " + format.format(count),
+      "مجموع تعهد ثبت‌شده: " + walletMoney(total),
+      "",
+      ...recipients.map(row => row.name + " · " + row.store + " · " +
+        (row.role === "seller" ? "فروشنده" : "سوپروایزر") + " · " + walletMoney(row.amount)),
+    ].join("\n");
+  } catch (error) {
+    if (accountRole === "manager") panel.textContent = error.message;
+  }
+}
+byId("welcome-admin").addEventListener("toggle", event => {
+  if (event.currentTarget.open) void loadWelcomeAdmin();
+});
+action(byId("welcome-admin-refresh"), "click", loadWelcomeAdmin);
 for (const button of document.querySelectorAll("[data-coach]")) {
   action(button, "click", async () => {
     const request = ++coachRequest;
@@ -515,6 +592,8 @@ if (activationCode) {
   if (new URLSearchParams(location.search).get("staff") === "1") {
     byId("login-title").textContent = "ورود مدیر";
     byId("login-purpose").textContent = "مدیریت دسترسی و گزارش فروش";
+    byId("login-gift").hidden = true;
+    byId("login-story").hidden = true;
     byId("activate-panel").hidden = true;
     const template = byId("staff-login-template");
     template.replaceWith(template.content.cloneNode(true));

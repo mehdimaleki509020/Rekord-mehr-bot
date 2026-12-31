@@ -9,7 +9,7 @@
   <link rel="manifest" href="./myplus.webmanifest">
   <link rel="apple-touch-icon" href="./non-electric-icon-192.png">
   <link rel="icon" type="image/png" href="./non-electric-icon-192.png">
-  <meta name="description" content="گزارش عملکرد فروش ماهانه تیم غیربرقی انتخاب من">
+  <meta name="description" content="مای‌پلاس، نسخه برتر من؛ دنیای حرفه‌ای غیربرقی انتخاب من">
   <title>مای‌پلاس | غیربرقی انتخاب من</title>
   <link rel="stylesheet" href="./app.css">
   <script type="module" src="./app.js"></script>
@@ -32,14 +32,29 @@
     </details>
     <p id="notice" role="status"></p>
     <section id="login" hidden>
-      <p class="login-purpose" id="login-purpose">گزارش عملکرد فروش ماهانه</p>
-      <h1 id="login-title">ورود به مای‌پلاس</h1>
+      <div class="login-intro">
+        <div class="myplus-wordmark" dir="ltr" aria-label="My plus"><span>My</span><sup>+</sup></div>
+        <h1 class="brand-philosophy">نسخه برتر من</h1>
+        <p class="login-purpose" id="login-purpose">دنیای حرفه‌ای غیربرقی انتخاب من</p>
+        <div id="login-story">
+          <h2>اینجا تخصص تو ارزش دارد.</h2>
+          <p>مای‌پلاس، همراه هوشمند تو برای ساختن نسخه برتر خودت است؛ فرصتی برای شناخت توانایی‌هایت، کشف ظرفیت‌هایت، توسعه تخصصت و عبور از رکوردهایت.</p>
+          <p class="login-promise">اینجا تلاش تو دیده می‌شود و پیشرفت تو پاداش می‌گیرد.</p>
+        </div>
+      </div>
+      <div class="welcome-offer" id="login-gift">
+        <span class="gift-icon" aria-hidden="true">🎁</span>
+        <strong>۱٬۰۰۰٬۰۰۰ <small>تومان</small></strong>
+        <span>هدیه خوش‌آمدگویی به مای‌پلاس</span>
+        <small>ویژه فروشندگان و سوپروایزرها، فقط یک‌بار برای هر نفر</small>
+      </div>
+      <h2 id="login-title">ورود به مای‌پلاس</h2>
       <div id="activate-panel">
         <p>کد یک‌بارمصرفی را که مدیر برایتان فرستاده، وارد کنید.</p>
         <form id="activate-form">
           <label for="activation-code">کد فعال‌سازی مدیر</label>
           <input id="activation-code" name="activation-code" type="password" dir="ltr" spellcheck="false" autocomplete="one-time-code" maxlength="32" required>
-          <button type="submit">فعال‌سازی روی این دستگاه</button>
+          <button type="submit">به مای‌پلاس بپیوند</button>
         </form>
         <button id="check-activation" type="button" class="secondary" hidden>بررسی وضعیت ورود</button>
       </div>
@@ -55,14 +70,38 @@
       <h1 id="title"></h1>
       <p id="performance-date" hidden></p>
       <div id="personal"></div>
+      <aside class="wallet-welcome" id="wallet-welcome" hidden role="status">
+        <span aria-hidden="true">🎁</span>
+        <h2>به مای‌پلاس خوش آمدی!</h2>
+        <strong>۱٬۰۰۰٬۰۰۰ تومان</strong>
+        <p>هدیه خوش‌آمدگویی به کیف پولت اضافه شد. این خبر خوب رو به همکارات هم بده!</p>
+        <button id="welcome-open-wallet" type="button">مشاهده کیف پول من</button>
+      </aside>
       <nav id="sections" class="sections" aria-label="بخش‌های مای‌پلاس">
         <ul>
           <li aria-current="page" id="performance-section"><span class="section-icon" aria-hidden="true">▥</span><strong id="performance-label">عملکرد ماه</strong><button id="performance-tab" class="section-button" type="button" aria-controls="personal" hidden>عملکرد ماه</button></li>
+          <li id="wallet-section" hidden><span class="section-icon" aria-hidden="true">▰</span><button id="wallet-tab" class="section-button" type="button" aria-controls="wallet-panel">کیف پول من</button></li>
           <li id="coach-section"><span class="section-icon" aria-hidden="true">…</span><span id="coach-label">مربی من</span><small id="coach-soon">به‌زودی</small><button id="coach-tab" class="section-button" type="button" aria-controls="coach-panel" hidden>مربی من</button></li>
           <li><span class="section-icon" aria-hidden="true">∿</span><span>مربی صوتی</span><small>به‌زودی</small></li>
           <li><span class="section-icon" aria-hidden="true">▤</span><span>آموزش و بانک دانش</span><small>به‌زودی</small></li>
         </ul>
       </nav>
+      <section id="wallet-panel" class="coach-panel wallet-panel" hidden aria-label="کیف پول من">
+        <p id="wallet-status" role="status"></p>
+        <div id="wallet-data" hidden>
+          <div class="wallet-total">
+            <span>مجموع پاداش ثبت‌شده</span>
+            <strong id="wallet-total"></strong>
+          </div>
+          <dl class="wallet-items">
+            <div><dt>🎁 هدیه خوش‌آمدگویی <small>ثبت‌شده · یک‌باره</small></dt><dd id="wallet-gift"></dd></div>
+            <div><dt id="wallet-month">🏆 پاداش پروموشن <small id="wallet-promotion-date">تا آخرین گزارش · غیرقطعی</small></dt><dd id="wallet-promotion"></dd></div>
+          </dl>
+          <p class="wallet-note">مبالغ ثبت‌شده، معادل وجه واریزشده نیستند. مبلغ پروموشن با گزارش فروش به‌روز می‌شود و تا تأیید نهایی قطعی نیست.</p>
+          <div class="wallet-soon">آموزش و فعالیت روزانه <small>به‌زودی</small></div>
+        </div>
+        <button id="wallet-refresh" class="secondary" type="button">به‌روزرسانی کیف پول</button>
+      </section>
       <section id="coach-panel" class="coach-panel" hidden aria-label="پرسش‌های مربی من">
         <div class="coach-questions" id="seller-questions">
           <button type="button" data-coach="focus">امروز روی چه کاری تمرکز کنم؟</button>
@@ -96,6 +135,11 @@
         <ul id="reports"></ul>
       </details>
       <div id="manager" hidden>
+        <details id="welcome-admin" class="install">
+          <summary>هدایای خوش‌آمدگویی مای‌پلاس</summary>
+          <button type="button" id="welcome-admin-refresh" class="secondary">به‌روزرسانی</button>
+          <pre id="welcome-admin-result" role="status"></pre>
+        </details>
         <details id="activity" class="install">
           <summary>استقبال و فعالیت کاربران</summary>
           <p>فعالیت به‌ازای هر حساب شمرده می‌شود. آمار هفته شامل امروز و شش روز گذشته به وقت تهران است.</p>

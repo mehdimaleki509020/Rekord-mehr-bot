@@ -426,7 +426,7 @@ async function myPlusIdentity(env, userId) {
     const supervisor = await supervisorOf(env, supervisorId);
     if (!supervisor) return null;
     const branchSnapshot = await branchData(env, supervisor.store);
-    return { role: "supervisor", branchSnapshot, ...await branchPerformance(env, supervisor.store, branchSnapshot) };
+    return { role: "supervisor", supervisor, branchSnapshot, ...await branchPerformance(env, supervisor.store, branchSnapshot) };
   }
   return (await admin(env, { id: userId })) ? { role: "manager" } : null;
 }

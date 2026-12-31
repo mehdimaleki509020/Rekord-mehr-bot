@@ -1,3 +1,4 @@
+import { sellerBonus, supervisorBonus } from "./dey_rules.js";
 import { myPlusReportStorage, uploadLimit } from "./myplus-report-store.js";
 
 const cookieName = "__Secure-myplus-operations";
@@ -71,6 +72,7 @@ export async function initializeMyPlus(db) {
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_invites(seller_key TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE, expires INTEGER NOT NULL, issued_by TEXT NOT NULL, used_session TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_category_reference(id INTEGER PRIMARY KEY CHECK(id=1), version TEXT NOT NULL, source TEXT NOT NULL, codes INTEGER NOT NULL, unclassified INTEGER NOT NULL, payload TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_activated(user_id TEXT PRIMARY KEY)"),
+    db.prepare("CREATE TABLE IF NOT EXISTS myplus_welcome_grants(person_key TEXT PRIMARY KEY, seller_key TEXT UNIQUE, role TEXT NOT NULL, name TEXT NOT NULL, store TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount=1000000), granted_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, acknowledged_at TEXT)"),
     db.prepare("CREATE TABLE IF NOT EXISTS myplus_activity(day TEXT NOT NULL,user_id TEXT NOT NULL,coach INTEGER NOT NULL,PRIMARY KEY(day,user_id))"),
     db.prepare("INSERT OR IGNORE INTO myplus_activated SELECT subject.account_id FROM myplus_invites AS invite " +
       "JOIN (" + activationSubjects + ") AS subject ON subject.invite_key=invite.seller_key WHERE invite.used_session IS NOT NULL"),
@@ -333,6 +335,67 @@ async function activitySummary(db) {
   return json({ rows: result.results });
 }
 
+const welcomeAmount = 1000000;
+
+async function walletSubject(db, userId, identity) {
+  if (identity.role === "seller") {
+    const seller = identity.person;
+    const links = (await db.prepare("SELECT user_id FROM dey_links WHERE seller_key=?")
+      .bind(seller.seller_key).all()).results;
+    if (links.length > 1) return null;
+    return {
+      personKey: links.length ? "bale:" + links[0].user_id : "seller:" + seller.seller_key,
+      sellerKey: seller.seller_key, name: seller.seller_name, store: seller.store,
+    };
+  }
+  const supervisor = identity.supervisor;
+  const linked = await db.prepare("SELECT seller_key FROM dey_links WHERE user_id=?")
+    .bind(myPlusSupervisorId(userId)).first();
+  return { personKey: "bale:" + myPlusSupervisorId(userId),
+    sellerKey: linked?.seller_key ?? null, name: supervisor.display_name || "سوپروایزر",
+    store: supervisor.store };
+}
+
+async function personalWallet(db, userId, identity, acknowledge = false) {
+  const subject = await walletSubject(db, userId, identity);
+  if (!subject) return json({ error: "wallet_identity_review" }, 409);
+  const { personKey, sellerKey, name, store } = subject;
+  // Canonical linked identity plus the existing seller key: neither device, code
+  // rotation nor a known seller-to-supervisor transition can duplicate this gift.
+  const predicate = "person_key=? OR seller_key=?";
+  if (acknowledge) {
+    await db.prepare("UPDATE myplus_welcome_grants SET acknowledged_at=COALESCE(acknowledged_at,CURRENT_TIMESTAMP) WHERE " + predicate)
+      .bind(personKey, sellerKey).run();
+    return json({ ok: true });
+  }
+  const [, , , result] = await db.batch([
+    db.prepare("INSERT OR IGNORE INTO myplus_welcome_grants(person_key,seller_key,role,name,store,amount) VALUES(?,?,?,?,?,?)")
+      .bind(personKey, sellerKey, identity.role, name, store, welcomeAmount),
+    db.prepare("UPDATE OR IGNORE myplus_welcome_grants SET person_key=? WHERE seller_key=? AND person_key LIKE 'seller:%' AND ? LIKE 'bale:%'")
+      .bind(personKey, sellerKey, personKey),
+    db.prepare("UPDATE OR IGNORE myplus_welcome_grants SET seller_key=? WHERE person_key=? AND seller_key IS NULL AND ? IS NOT NULL")
+      .bind(sellerKey, personKey, sellerKey),
+    db.prepare("SELECT amount,acknowledged_at FROM myplus_welcome_grants WHERE " + predicate + " ORDER BY granted_at LIMIT 1")
+      .bind(personKey, sellerKey),
+  ]);
+  const grant = result.results[0];
+  if (!grant) return json({ error: "wallet_unavailable" }, 503);
+  const record = identity.role === "seller" ? identity.person : identity.branchSnapshot?.branch;
+  const valid = record && Number.isFinite(record.target_m) && record.target_m >= 0 && Number.isFinite(record.dey_m);
+  const promotion = valid ? Math.round((identity.role === "seller" ? sellerBonus : supervisorBonus)
+    (record.target_m, record.dey_m) * 1000000) : null;
+  return json({ welcome: grant.amount, showWelcome: !grant.acknowledged_at,
+    promotion, reportDay: identity.reportDay ?? null, month: "دی ۱۴۰۵",
+    total: grant.amount + (promotion ?? 0) });
+}
+
+async function walletSummary(db) {
+  const { results } = await db.prepare(
+    "SELECT name,store,role,amount,granted_at FROM myplus_welcome_grants ORDER BY granted_at DESC,name"
+  ).all();
+  return json({ count: results.length, total: results.reduce((sum, row) => sum + row.amount, 0), recipients: results });
+}
+
 export async function serveMyPlus(request, env, operations) {
   const url = new URL(request.url);
   const route = url.pathname.slice("/myplus/api/".length);
@@ -377,6 +440,10 @@ export async function serveMyPlus(request, env, operations) {
       ? { role, report, uploads: Boolean(myPlusReportStorage(env)) }
       : { role, report, reportDay });
   }
+  if ((route === "wallet" || route === "wallet-acknowledge") && request.method === "POST") {
+    if (identity.role !== "seller" && identity.role !== "supervisor") return json({ error: "forbidden" }, 403);
+    return personalWallet(db, userId, identity, route === "wallet-acknowledge");
+  }
   if (route === "coach" && request.method === "GET" && identity.role === "seller") {
     const answer = await operations.coach(env, identity.person);
     if (answer.available) await recordActivity(db, userId, true);
@@ -393,6 +460,7 @@ export async function serveMyPlus(request, env, operations) {
   }
   if (identity.role !== "manager") return json({ error: "forbidden" }, 403);
   if (route === "activity" && request.method === "GET") return activitySummary(db);
+  if (route === "wallet-summary" && request.method === "GET") return walletSummary(db);
   if (route === "category-reference") return categoryReference(env, request, operations.kick);
   if (route === "activation-sellers" && request.method === "GET") {
     const [sellers, supervisors] = await db.batch([

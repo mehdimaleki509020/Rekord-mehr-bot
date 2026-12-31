@@ -171,6 +171,42 @@ test("actual worker role isolation, parity, uploads and session rotation", async
   assert.equal((await request("network", { session: manager })).status, 200);
   assert.equal((await request("branch?name=ساری", { session: manager })).status, 200);
 
+  // Wallet grants on first visit, also for sessions that existed before rollout.
+  const wallet = (session) => request("wallet", { session, method: "POST" });
+  assert.equal((await wallet()).status, 401);
+  assert.equal((await wallet(manager)).status, 403);
+  const responses = await Promise.all([wallet(seller), wallet(seller), wallet(seller)]);
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      welcome: 1000000, showWelcome: true, promotion: 2400000,
+      reportDay: 12, month: "دی ۱۴۰۵", total: 3400000,
+    });
+  }
+  assert.equal((await request("wallet-summary", { session: seller })).status, 403);
+  assert.equal((await request("wallet-acknowledge", { session: seller, method: "POST" })).status, 200);
+  assert.equal((await (await wallet(seller)).json()).showWelcome, false);
+  assert.equal((await (await wallet(supervisor)).json()).promotion, 600000);
+  let summary = await (await request("wallet-summary", { session: manager })).json();
+  assert.equal(summary.count, 2);
+  assert.equal(summary.total, 2000000);
+  await DB.prepare("UPDATE dey_people SET dey_m=830 WHERE seller_key='a:x'").run();
+  assert.equal((await (await wallet(seller)).json()).total, 1600000);
+  await DB.prepare("UPDATE dey_people SET dey_m=920 WHERE seller_key='a:x'").run();
+
+  // Seller changes role using the same linked Bale identity: no second gift.
+  await DB.prepare("INSERT INTO supervisors(user_id,store,store_key,display_name) VALUES('701','ساری','ساری','فروشنده اول')").run();
+  const promotedInvite = await (await request("activation-issue", { session: manager, method: "POST",
+    body: JSON.stringify({ role: "supervisor", key: "701" }) })).json();
+  const promotedLogin = await request("activate", { method: "POST", body: JSON.stringify({ code: promotedInvite.code }) });
+  const promotedSession = promotedLogin.headers.get("set-cookie").split(";")[0];
+  const promotedWallet = await (await wallet(promotedSession)).json();
+  assert.equal(promotedWallet.welcome, 1000000);
+  assert.equal(promotedWallet.showWelcome, false);
+  summary = await (await request("wallet-summary", { session: manager })).json();
+  assert.equal(summary.count, 2);
+  await DB.prepare("DELETE FROM supervisors WHERE user_id='701'").run();
+
   const name = "reports?filename=" + encodeURIComponent("گزارش دی.xlsb");
   const bytes = Uint8Array.of(80, 75, 3, 4, 17);
   assert.equal((await request(name, { session: supervisor, method: "POST", body: bytes })).status, 403);
